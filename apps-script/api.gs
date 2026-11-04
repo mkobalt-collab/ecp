@@ -323,6 +323,24 @@ function apiCzasy_(a) {
   return { h: parseFloat(h.toFixed(2)) };
 }
 
+// Arkusz z włączonym filtrem: w wierszu ukrytym przez filtr Sheets po cichu nie zmienia wartości w kolumnie
+// z warunkiem filtra (np. „Data od” w Urlopach). Na czas zapisu zdejmujemy warunki z edytowanych kolumn
+// i od razu je przywracamy — filtr admina zostaje taki jak był.
+function apiZapisMimoFiltra_(sheet, kolOd, kolDo, fn) {
+  const f = sheet.getFilter ? sheet.getFilter() : null;
+  if (!f) return fn();
+  const fr = f.getRange(), zdjete = [];
+  for (let c = Math.max(kolOd, fr.getColumn()); c <= Math.min(kolDo, fr.getLastColumn()); c++) {
+    const k = f.getColumnFilterCriteria(c);
+    if (k) { zdjete.push([c, k.copy().build()]); f.removeColumnFilterCriteria(c); }
+  }
+  try {
+    return fn();
+  } finally {
+    zdjete.forEach(function (x) { f.setColumnFilterCriteria(x[0], x[1]); });
+  }
+}
+
 // Godziny: kolumny D data, E od, F do, G przepracowane, H nadgodziny, J uwagi
 function apiAdminKorygujGodziny_(a) {
   const c = apiCzasy_(a);
@@ -332,8 +350,10 @@ function apiAdminKorygujGodziny_(a) {
     const w = apiWierszWpisu_(sheet, a.wiersz, a.pracownikId, 4, a.data);
     if (!w) return { ok: false, error: API_MSG_ZMIENIONY_ };
     const nadg = nadgodzinyDnia(sheet.getRange(w, 4).getValue(), c.h); // sobota = wszystkie godziny
-    sheet.getRange(w, 5, 1, 4).setValues([[a.godzOd, a.godzDo, c.h, parseFloat(nadg.toFixed(2))]]);
-    sheet.getRange(w, 10).setValue(String(a.uwagi || ''));
+    apiZapisMimoFiltra_(sheet, 5, 10, function () {
+      sheet.getRange(w, 5, 1, 4).setValues([[a.godzOd, a.godzDo, c.h, parseFloat(nadg.toFixed(2))]]);
+      sheet.getRange(w, 10).setValue(String(a.uwagi || ''));
+    });
     return { ok: true, przepracowane: c.h, nadgodziny: nadg };
   });
 }
@@ -357,8 +377,10 @@ function apiAdminEdytujWyjscie_(a) {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
     const w = apiWierszWpisu_(sheet, a.wiersz, a.pracownikId, 5, a.data);
     if (!w) return { ok: false, error: API_MSG_ZMIENIONY_ };
-    sheet.getRange(w, 4).setValue(rodzaj);
-    sheet.getRange(w, 6, 1, 4).setValues([[a.godzOd, a.godzDo, c.h, String(a.uwagi || '')]]);
+    apiZapisMimoFiltra_(sheet, 4, 9, function () {
+      sheet.getRange(w, 4).setValue(rodzaj);
+      sheet.getRange(w, 6, 1, 4).setValues([[a.godzOd, a.godzDo, c.h, String(a.uwagi || '')]]);
+    });
     return { ok: true, godziny: c.h };
   });
 }
@@ -369,7 +391,7 @@ function apiAdminWyjscieStatus_(a) {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
     const w = apiWierszWpisu_(sheet, a.wiersz, a.pracownikId, 5, a.data);
     if (!w) return { ok: false, error: API_MSG_ZMIENIONY_ };
-    sheet.getRange(w, 10).setValue(status);
+    apiZapisMimoFiltra_(sheet, 10, 10, function () { sheet.getRange(w, 10).setValue(status); });
     return { ok: true, status: status };
   });
 }
@@ -419,7 +441,9 @@ function apiAdminEdytujUrlop_(a) {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Urlopy');
     const w = apiWierszUrlopu_(sheet, a.idWniosku);
     if (!w || String(sheet.getRange(w, 2).getValue()).trim() !== String(a.pracownikId).trim()) return { ok: false, error: API_MSG_ZMIENIONY_ };
-    sheet.getRange(w, 4, 1, 5).setValues([[a.typ, dzien(od), dzien(doo), dni, String(a.uwagi || '')]]);
+    apiZapisMimoFiltra_(sheet, 4, 8, function () {
+      sheet.getRange(w, 4, 1, 5).setValues([[a.typ, dzien(od), dzien(doo), dni, String(a.uwagi || '')]]);
+    });
     return { ok: true, dni: dni };
   });
 }

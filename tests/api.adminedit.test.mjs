@@ -115,3 +115,23 @@ test('lista nieobecności admina dostaje ID wniosku', () => {
   assert.equal(ensured, 1);
   assert.ok(api);
 });
+
+test('edycja przy włączonym filtrze: warunek zdjęty na czas zapisu i przywrócony', () => {
+  const { call, sheets, api } = setup();
+  const log = [];
+  const crit = { copy: () => ({ build: () => 'KRYTERIUM-E' }) };
+  const filter = {
+    getRange: () => ({ getColumn: () => 1, getLastColumn: () => 9 }),
+    getColumnFilterCriteria: c => (c === 5 && !log.includes('remove 5') ? crit : null),
+    removeColumnFilterCriteria: c => log.push('remove ' + c),
+    setColumnFilterCriteria: (c, k) => log.push('set ' + c + ' ' + k),
+  };
+  const urlopy = api.sheets.Urlopy;
+  urlopy.getFilter = () => filter;
+  const orig = urlopy.getRange.bind(urlopy);
+  urlopy.getRange = (...a) => { const r = orig(...a); const sv = r.setValues; r.setValues = v => { log.push('write'); return sv(v); }; return r; };
+  const r = call('adminEdytujUrlop', { pracownikId: 1, idWniosku: 'u1', typ: 'Urlop wypoczynkowy', dataOd: '2026-10-06', dataDo: '2026-10-09' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(log, ['remove 5', 'write', 'set 5 KRYTERIUM-E']);
+  assert.equal(sheets.Urlopy[1][4].getDate(), 6);
+});
