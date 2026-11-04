@@ -208,7 +208,7 @@ const ACTIONS = {
   } },
   adminUsunWyjscie: { role: 'admin', run: (a, args) => del(state.wyj, args.wiersz, null) },
   getNieobecnosciAdmin: { role: 'admin', run: (a, args) => ({ lista: state.nieob.filter(n => inMonth(n.dataOd, args.rok, args.miesiac) || inMonth(n.dataDo, args.rok, args.miesiac))
-    .map(n => ({ wiersz: n.wiersz, pracownikId: n.pid, pracownik: n.pracownik, typ: n.typ, dataOd: n.dataOd, dataDo: n.dataDo, dni: n.dni, uwagi: n.uwagi, status: n.status }))
+    .map(n => ({ wiersz: n.wiersz, id: n.id, pracownikId: n.pid, pracownik: n.pracownik, typ: n.typ, dataOd: n.dataOd, dataDo: n.dataDo, dni: n.dni, uwagi: n.uwagi, status: n.status }))
     .sort((x, y) => (x.status === 'Oczekuje' ? 0 : 1) - (y.status === 'Oczekuje' ? 0 : 1) || y.dataOd.localeCompare(x.dataOd)) }) },
   adminUsunNieobecnosc: { role: 'admin', run: (a, args) => del(state.nieob, args.wiersz, null) },
   getPracownicy: { role: 'admin', run: () => Object.values(USERS).map(u => ({ id: u.id, imie: u.imie, nazwisko: u.nazwisko })) },
@@ -259,6 +259,7 @@ const ACTIONS = {
   adminEdytujUrlop: { role: 'admin', run: (a, args) => {
     const n = state.nieob.find(x => x.id === args.idWniosku && x.pid === args.pracownikId); if (!n) return { ok: false, error: ZMIENIONY };
     if (!args.dataOd || !args.dataDo || args.dataOd > args.dataDo) return { ok: false, error: 'Data „od” musi być przed datą „do”.' };
+    if (!TYPY_NIEOB.includes(args.typ)) return { ok: false, error: 'Nieprawidłowy typ nieobecności.' };
     Object.assign(n, { typ: args.typ, dataOd: args.dataOd, dataDo: args.dataDo, dni: dniRobocze(args.dataOd, args.dataDo), uwagi: args.uwagi || '' });
     return { ok: true, dni: n.dni };
   } },

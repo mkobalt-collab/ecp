@@ -100,3 +100,18 @@ test('urlop: edycja przelicza dni robocze bez świąt, usunięcie po ID', () => 
   assert.equal(call('adminUsunUrlop', { pracownikId: 1, idWniosku: 'u1' }).ok, true);
   assert.equal(sheets.Urlopy.length, 1);
 });
+
+test('lista nieobecności admina dostaje ID wniosku', () => {
+  const { api } = setup();
+  let ensured = 0;
+  const api2 = loadApi({
+    now: T,
+    sheets: { Pracownicy: [HEADER, [2, 'Ewa', 'Admin', '', 'K', '2222', 20, 0, 'admin']],
+      Urlopy: [['h'], [0, 1, 'Jan', 'Urlop', d(2026, 10, 5), d(2026, 10, 9), 5, '', 'Zatwierdzone', 'u1', '', ''], [0, 1, 'Jan', 'L4', d(2026, 10, 12), d(2026, 10, 13), 2, '', 'Oczekuje', 'u2', '', '']] },
+    gsFns: { zapewnijIdUrlopow_: () => { ensured++; }, getNieobecnosciAdmin: () => ({ lista: [{ wiersz: 3, typ: 'L4' }, { wiersz: 2, typ: 'Urlop' }] }) },
+  });
+  const r = api2.handle({ action: 'getNieobecnosciAdmin', token: api2.call('apiMakeToken_', 2, T), args: { rok: 2026, miesiac: 10 } });
+  assert.deepEqual(r.data.lista.map(x => x.id), ['u2', 'u1']);
+  assert.equal(ensured, 1);
+  assert.ok(api);
+});

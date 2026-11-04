@@ -44,11 +44,13 @@ function pdfButton(ctx, label, action, getArgs, cls = 'sbtn') {
  * Sekcja z listą z serwera. Akcje na wierszach (numery wierszy arkusza!) są zablokowane, dopóki lista nie jest świeża:
  * w trakcie zmiany i po niej aż do ponownego pobrania listy.
  */
-function section(ctx, alive, { title, action, args = () => ({}), render }) {
+function section(ctx, alive, { title, action, args = () => ({}), render, onChanged }) {
   let data = null, fresh = false, busy = 0, seq = 0;
   const body = el('div');
   const locked = () => busy > 0 || !fresh;
-  const paint = () => fill(body, data ? render(data, locked(), mutate) : note('Wczytywanie…'));
+  // ui.editing — klucz edytowanego wiersza; ui.edit(klucz|null) przełącza formularz edycji
+  const ui = { editing: null, edit: k => { ui.editing = k; paint(); } };
+  const paint = () => fill(body, data ? render(data, locked(), mutate, ui) : note('Wczytywanie…'));
   async function load() {
     const mine = ++seq;
     fresh = false;
@@ -64,7 +66,7 @@ function section(ctx, alive, { title, action, args = () => ({}), render }) {
     paint();
     try {
       const res = await call(ctx, act, a);
-      if (res && done) done(res.data);
+      if (res) { ui.editing = null; if (done) done(res.data); if (onChanged) onChanged(); }
     } finally { busy--; }
     load(); // numery wierszy mogły się przesunąć — do czasu odświeżenia akcje są wyłączone
   }
@@ -96,19 +98,23 @@ function wnioski(ctx, alive) {
   } });
 }
 
-function wyjscia(ctx, alive, getMonth) {
-  return section(ctx, alive, { title: 'Wyjścia i odpracowania', action: 'getWyjsciaAdmin', args: getMonth, render: (d, locked, mutate) => {
+function wyjscia(ctx, alive, getMonth, onChanged) {
+  return section(ctx, alive, { title: 'Wyjścia i odpracowania', action: 'getWyjsciaAdmin', args: getMonth, onChanged, render: (d, locked, mutate, ui) => {
     const lista = d.lista || [], salda = d.salda || [];
     const status = (r, st) => mutate('zmienStatusWyjscia', { wiersz: r.wiersz, status: st },
       { done: () => toast(st === 'Zatwierdzone' ? 'Zatwierdzono.' : 'Odrzucono.') });
+    const editRow = r => el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${fmtDate(r.data)} `, statusBadge(r.status)),
+      wyjscieForm(r, a => mutate('adminEdytujWyjscie', { pracownikId: r.pracownikId, wiersz: r.wiersz, data: r.data, ...a }, { done: x => toast(`Zapisano — ${fmtH(x.godziny)}`) }),
+        () => ui.edit(null), lockProps(locked)));
     return [
-      card(lista.length ? lista.map(r => el('div', { class: 'row' },
+      card(lista.length ? lista.map(r => ui.editing === r.wiersz ? editRow(r) : el('div', { class: 'row' },
         el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${r.rodzaj === 'Odpracowanie' ? '↩️ odpracowanie' : '🚪 wyjście'}`,
           el('div', { class: 'sub' }, `${fmtDate(r.data)} · ${r.od}–${r.do} · ${fmtH(r.godziny)}${r.uwagi ? ' · ' + r.uwagi : ''}`)),
         statusBadge(r.status),
         el('span', { class: 'edit' },
           r.status !== 'Zatwierdzone' ? sbtn('✓ Zatwierdź', () => status(r, 'Zatwierdzone'), lockProps(locked)) : null,
           r.status !== 'Odrzucone' ? sbtn('✕ Odrzuć', () => status(r, 'Odrzucone'), lockProps(locked), true) : null,
+          sbtn('✏️ Edytuj', () => ui.edit(r.wiersz), lockProps(locked)),
           sbtn('🗑 Usuń', () => mutate('adminUsunWyjscie', { wiersz: r.wiersz }, { confirmMsg: `Usunąć wpis: ${r.pracownik}, ${fmtDate(r.data)}?`, done: () => toast('Usunięto.') }), lockProps(locked), true))))
         : note('Brak zgłoszeń w tym miesiącu.')),
       salda.length ? card(el('div', { class: 'flabel' }, 'Saldo roczne (zatwierdzone)'), salda.map(s => el('div', { class: 'row' },
@@ -118,16 +124,43 @@ function wyjscia(ctx, alive, getMonth) {
   } });
 }
 
-function nieobecnosci(ctx, alive, getMonth) {
-  return section(ctx, alive, { title: 'Nieobecności', action: 'getNieobecnosciAdmin', args: getMonth, render: (d, locked, mutate) => {
+function nieobecnosci(ctx, alive, getMonth, onChanged) {
+  return section(ctx, alive, { title: 'Nieobecności', action: 'getNieobecnosciAdmin', args: getMonth, onChanged, render: (d, locked, mutate, ui) => {
     const lista = d.lista || [];
-    return card(lista.length ? lista.map(r => el('div', { class: 'row' },
+    const editRow = r => el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, r.pracownik), ' ', statusBadge(r.status)),
+      urlopForm(ctx, r, a => mutate('adminEdytujUrlop', { pracownikId: r.pracownikId, idWniosku: r.id, ...a }, { done: x => toast(`Zapisano — dni robocze: ${x.dni}`) }),
+        () => ui.edit(null), lockProps(locked)));
+    return card(lista.length ? lista.map(r => r.id && ui.editing === r.id ? editRow(r) : el('div', { class: 'row' },
       el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${r.typ}`,
-        el('div', { class: 'sub' }, `${fmtDate(r.dataOd)} – ${fmtDate(r.dataDo)} · ${r.dni} dni${r.uwagi ? ' · ' + r.uwagi : ''}`)),
+        el('div', { class: 'sub' }, `${fmtDate(r.dataOd)} – ${fmtDate(r.dataDo)} · ${dniTxt(r.dni)}${r.uwagi ? ' · ' + r.uwagi : ''}`)),
       statusBadge(r.status),
-      sbtn('🗑 Usuń', () => mutate('adminUsunNieobecnosc', { wiersz: r.wiersz }, { confirmMsg: `Usunąć nieobecność: ${r.pracownik}, ${r.typ}, ${fmtDate(r.dataOd)}?`, done: () => toast('Usunięto.') }), lockProps(locked), true)))
+      el('span', { class: 'edit' },
+        r.id ? sbtn('✏️ Edytuj', () => ui.edit(r.id), lockProps(locked)) : null,
+        sbtn('🗑 Usuń', () => mutate('adminUsunNieobecnosc', { wiersz: r.wiersz }, { confirmMsg: `Usunąć nieobecność: ${r.pracownik}, ${r.typ}, ${fmtDate(r.dataOd)}?`, done: () => toast('Usunięto.') }), lockProps(locked), true))))
       : note('Brak nieobecności w tym miesiącu.'));
   } });
+}
+
+// Formularze edycji (wspólne dla sekcji miesiąca i Historii pracownika); save(pola) zapisuje po walidacji.
+const dniTxt = n => `${n} ${plural(+n, ['dzień', 'dni', 'dni'])}`;
+function urlopForm(ctx, x, save, cancel, props) {
+  const typ = wybor((ctx.init && ctx.init.typyNieobecnosci) || [], x.typUrlopu || x.typ), od = dataInput(x.dataOd), doo = dataInput(x.dataDo), uw = uwagiInput(x.uwagi);
+  const ok = () => {
+    if (!od.value || !doo.value) { toast('Podaj daty od i do.', 'err'); return; }
+    if (od.value > doo.value) { toast('Data „od” musi być przed datą „do”.', 'err'); return; }
+    save({ typ: typ.value, dataOd: od.value, dataDo: doo.value, uwagi: uw.value.trim() });
+  };
+  return el('div', { class: 'edit' }, typ, od, doo, uw, sbtn('Zapisz', ok, props), sbtn('Anuluj', cancel));
+}
+function wyjscieForm(x, save, cancel, props) {
+  const rodzaj = wybor(TYPY_WYJ, x.rodzaj), od = czasInput(x.od), doo = czasInput(x.do), uw = uwagiInput(x.uwagi);
+  const ok = () => {
+    const bad = zlyCzas(od.value, doo.value);
+    if (bad) { toast(bad, 'err'); return; }
+    if (!confirmOvernight(od.value, doo.value)) return;
+    save({ rodzaj: rodzaj.value, godzOd: od.value, godzDo: doo.value, uwagi: uw.value.trim() });
+  };
+  return el('div', { class: 'edit' }, rodzaj, od, doo, uw, sbtn('Zapisz', ok, props), sbtn('Anuluj', cancel));
 }
 
 // Nadgodziny z wpisów historii: suma za miesiąc (osobno soboty) i lista dni z nadgodzinami.
@@ -263,15 +296,9 @@ function historia(ctx, alive, getMonth, onChanged) {
 
   function urlopRow(x) {
     if (x.id && editing === 'u' + x.id) {
-      const typ = wybor((ctx.init && ctx.init.typyNieobecnosci) || [], x.typUrlopu), od = dataInput(x.dataOd), doo = dataInput(x.dataDo), uw = uwagiInput(x.uwagi);
-      const save = () => {
-        if (!od.value || !doo.value) { toast('Podaj daty od i do.', 'err'); return; }
-        if (od.value > doo.value) { toast('Data „od” musi być przed datą „do”.', 'err'); return; }
-        act('adminEdytujUrlop', { idWniosku: x.id, typ: typ.value, dataOd: od.value, dataDo: doo.value, uwagi: uw.value.trim() },
-          { okMsg: d => `Zapisano — ${d.dni} ${plural(d.dni, ['dzień', 'dni', 'dni'])} roboczych` });
-      };
       return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, 'Edycja nieobecności'), ' ', statusBadge(x.status)),
-        el('div', { class: 'edit' }, typ, od, doo, uw, sbtn('Zapisz', save, lp()), cancel));
+        urlopForm(ctx, x, a => act('adminEdytujUrlop', { idWniosku: x.id, ...a }, { okMsg: d => `Zapisano — dni robocze: ${d.dni}` }),
+          () => { editing = null; paint(); }, lp()));
     }
     const decyzja = st => act('ustawStatusUrlopu', { idWniosku: x.id, status: st },
       { confirmMsg: `${st === 'Zatwierdzone' ? 'Zatwierdzić' : 'Odrzucić'}: ${x.typUrlopu}, ${x.dataOd} – ${x.dataDo}? Pracownik dostanie e-mail.`, okMsg: st === 'Zatwierdzone' ? 'Zatwierdzono.' : 'Odrzucono.' });
@@ -286,18 +313,10 @@ function historia(ctx, alive, getMonth, onChanged) {
   }
 
   const wyjKey = x => ({ wiersz: x.wiersz, data: x.data });
-  const wyjEdit = x => {
-    if (editing !== 'w' + x.wiersz) return null;
-    const rodzaj = wybor(TYPY_WYJ, x.rodzaj), od = czasInput(x.od), doo = czasInput(x.do), uw = uwagiInput(x.uwagi);
-    const save = () => {
-      const bad = zlyCzas(od.value, doo.value);
-      if (bad) { toast(bad, 'err'); return; }
-      if (!confirmOvernight(od.value, doo.value)) return;
-      act('adminEdytujWyjscie', { ...wyjKey(x), rodzaj: rodzaj.value, godzOd: od.value, godzDo: doo.value, uwagi: uw.value.trim() }, { okMsg: d => `Zapisano — ${fmtH(d.godziny)}` });
-    };
-    return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, fmtDate(x.data)), ' ', statusBadge(x.status)),
-      el('div', { class: 'edit' }, rodzaj, od, doo, uw, sbtn('Zapisz', save, lp()), cancel));
-  };
+  const wyjEdit = x => editing !== 'w' + x.wiersz ? null
+    : el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, fmtDate(x.data)), ' ', statusBadge(x.status)),
+      wyjscieForm(x, a => act('adminEdytujWyjscie', { ...wyjKey(x), ...a }, { okMsg: d => `Zapisano — ${fmtH(d.godziny)}` }),
+        () => { editing = null; paint(); }, lp()));
   const wyjTools = x => el('span', { class: 'edit' },
     x.status !== 'Zatwierdzone' ? sbtn('✓ Zatwierdź', () => act('adminWyjscieStatus', { ...wyjKey(x), status: 'Zatwierdzone' }, { okMsg: 'Zatwierdzono.' }), lp()) : null,
     x.status !== 'Odrzucone' ? sbtn('✕ Odrzuć', () => act('adminWyjscieStatus', { ...wyjKey(x), status: 'Odrzucone' }, { okMsg: 'Odrzucono.' }), lp(), true) : null,
@@ -348,8 +367,12 @@ function buildPanel(ctx, alive) {
   const t = new Date();
   let month = { rok: t.getFullYear(), miesiac: t.getMonth() + 1 };
   const getMonth = () => ({ ...month });
-  const w = wnioski(ctx, alive), wy = wyjscia(ctx, alive, getMonth), n = nieobecnosci(ctx, alive, getMonth);
-  const h = historia(ctx, alive, getMonth, () => { w.load(); wy.load(); n.load(); });
+  // zmiana w jednej sekcji odświeża pozostałe (te same wpisy są widoczne w kilku miejscach)
+  let w, wy, n, h;
+  w = wnioski(ctx, alive);
+  wy = wyjscia(ctx, alive, getMonth, () => h.load());
+  n = nieobecnosci(ctx, alive, getMonth, () => { w.load(); h.load(); });
+  h = historia(ctx, alive, getMonth, () => { w.load(); wy.load(); n.load(); });
   const picker = monthPicker({ ...month, onChange: v => { month = v; wy.load(); n.load(); h.load(); } });
   const raporty = el('div', { class: 'sect' }, el('h3', null, 'Raporty PDF'),
     el('div', { class: 'card' }, el('div', { class: 'row', style: 'border:0' }, RAPORTY.map(([label, action]) => pdfButton(ctx, label, action, getMonth)))));

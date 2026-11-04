@@ -394,6 +394,19 @@ function apiWierszUrlopu_(sheet, idWniosku) {
   return null;
 }
 
+// ID wniosku (kol. J) do listy nieobecności z getNieobecnosciAdmin — edycja urlopu idzie po ID, nie po numerze wiersza.
+function apiDodajIdUrlopow_(lista) {
+  if (!Array.isArray(lista) || !lista.length) return;
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Urlopy');
+  const last = sheet ? sheet.getLastRow() : 0;
+  if (last < 2) return;
+  const ids = sheet.getRange(2, 10, last - 1, 1).getValues();
+  lista.forEach(function (x) {
+    const r = ids[parseInt(x.wiersz, 10) - 2];
+    if (r && r[0]) x.id = String(r[0]);
+  });
+}
+
 function apiAdminEdytujUrlop_(a) {
   const od = apiIsoDnia_(a.dataOd), doo = apiIsoDnia_(a.dataDo);
   if (!od || !doo) return { ok: false, error: 'Podaj daty od i do.' };
@@ -480,7 +493,12 @@ const API_ACTIONS_ = {
   getWyjsciaAdmin: apiAdminAct_(function (a) { return getWyjsciaAdmin(a.rok, a.miesiac); }),
   zmienStatusWyjscia: apiAdminAct_(function (a) { return zmienStatusWyjscia(a.wiersz, a.status); }),
   adminUsunWyjscie: apiAdminAct_(function (a) { return adminUsunWyjscie(a.wiersz); }),
-  getNieobecnosciAdmin: apiAdminAct_(function (a) { return getNieobecnosciAdmin(a.rok, a.miesiac); }),
+  getNieobecnosciAdmin: apiAdminAct_(function (a) {
+    if (typeof zapewnijIdUrlopow_ === 'function') zapewnijIdUrlopow_(); // starsze wiersze bez ID wniosku dostają je teraz (kol. J, numery wierszy bez zmian)
+    const n = getNieobecnosciAdmin(a.rok, a.miesiac);
+    if (n && n.ok !== false) apiDodajIdUrlopow_(n.lista);
+    return n;
+  }),
   adminUsunNieobecnosc: apiAdminAct_(function (a) { return adminUsunNieobecnosc(a.wiersz); }),
   getPracownicy: apiAdminAct_(function (a) { return getPracownicy(); }),
   getHistoriaPracownika: apiAdminAct_(function (a) {
