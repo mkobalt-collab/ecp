@@ -260,6 +260,7 @@ const ACTIONS = {
     const n = state.nieob.find(x => x.id === args.idWniosku && x.pid === args.pracownikId); if (!n) return { ok: false, error: ZMIENIONY };
     if (!args.dataOd || !args.dataDo || args.dataOd > args.dataDo) return { ok: false, error: 'Data „od” musi być przed datą „do”.' };
     if (!TYPY_NIEOB.includes(args.typ)) return { ok: false, error: 'Nieprawidłowy typ nieobecności.' };
+    if (args.uwagi === 'ODRZUC') return { ok: false, error: ZMIENIONY }; // test błędu serwera
     Object.assign(n, { typ: args.typ, dataOd: args.dataOd, dataDo: args.dataDo, dni: dniRobocze(args.dataOd, args.dataDo), uwagi: args.uwagi || '' });
     return { ok: true, dni: n.dni };
   } },

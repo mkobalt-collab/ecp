@@ -10,15 +10,19 @@ const RAPORTY = [
 const sbtn = (txt, onclick, props = {}, danger = false) => el('button', { class: 'sbtn' + (danger ? ' danger' : ''), type: 'button', onclick, ...props }, txt);
 const note = txt => el('div', { class: 'muted' }, txt);
 
-// Wywołanie API z komunikatem błędu; zwraca odpowiedź ok albo null.
+// Wywołanie API z komunikatem błędu; zwraca odpowiedź ok albo null (treść błędu w lastError — do pokazania przy formularzu).
+let lastError = '';
 async function call(ctx, action, args) {
+  lastError = '';
   try {
     const res = await ctx.api.call(action, args);
     if (res.ok) return res;
-    if (res.code !== 'AUTH') toast(res.error || 'Operacja nie powiodła się.', 'err');
+    lastError = res.error || 'Operacja nie powiodła się.';
+    if (res.code !== 'AUTH') toast(lastError, 'err');
   } catch (e) {
-    if (e instanceof NetworkError) toast('Brak połączenia z serwerem.', 'err');
-    else { console.error(e); toast('Nie udało się wykonać operacji.', 'err'); }
+    if (e instanceof NetworkError) lastError = 'Brak połączenia z serwerem.';
+    else { console.error(e); lastError = 'Nie udało się wykonać operacji.'; }
+    toast(lastError, 'err');
   }
   return null;
 }
@@ -49,7 +53,8 @@ function section(ctx, alive, { title, action, args = () => ({}), render, onChang
   const body = el('div');
   const locked = () => busy > 0 || !fresh;
   // ui.editing — klucz edytowanego wiersza; ui.edit(klucz|null) przełącza formularz edycji
-  const ui = { editing: null, edit: k => { ui.editing = k; paint(); } };
+  // ui.st — stan formularza (wpisane wartości i błąd zapisu), żeby przerysowanie listy go nie gubiło
+  const ui = { editing: null, st: nowyStan(), edit: k => { ui.editing = k; ui.st = nowyStan(); paint(); } };
   const paint = () => fill(body, data ? render(data, locked(), mutate, ui) : note('Wczytywanie…'));
   async function load() {
     const mine = ++seq;
@@ -66,7 +71,7 @@ function section(ctx, alive, { title, action, args = () => ({}), render, onChang
     paint();
     try {
       const res = await call(ctx, act, a);
-      if (res) { ui.editing = null; if (done) done(res.data); if (onChanged) onChanged(); }
+      if (res) { ui.editing = null; if (done) done(res.data); if (onChanged) onChanged(); } else ui.st.error = lastError;
     } finally { busy--; }
     load(); // numery wierszy mogły się przesunąć — do czasu odświeżenia akcje są wyłączone
   }
@@ -105,7 +110,7 @@ function wyjscia(ctx, alive, getMonth, onChanged) {
       { done: () => toast(st === 'Zatwierdzone' ? 'Zatwierdzono.' : 'Odrzucono.') });
     const editRow = r => el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${fmtDate(r.data)} `, statusBadge(r.status)),
       wyjscieForm(r, a => mutate('adminEdytujWyjscie', { pracownikId: r.pracownikId, wiersz: r.wiersz, data: r.data, ...a }, { done: x => toast(`Zapisano — ${fmtH(x.godziny)}`) }),
-        () => ui.edit(null), lockProps(locked)));
+        () => ui.edit(null), lockProps(locked), ui.st));
     return [
       card(lista.length ? lista.map(r => ui.editing === r.wiersz ? editRow(r) : el('div', { class: 'row' },
         el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${r.rodzaj === 'Odpracowanie' ? '↩️ odpracowanie' : '🚪 wyjście'}`,
@@ -129,7 +134,7 @@ function nieobecnosci(ctx, alive, getMonth, onChanged) {
     const lista = d.lista || [];
     const editRow = r => el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, r.pracownik), ' ', statusBadge(r.status)),
       urlopForm(ctx, r, a => mutate('adminEdytujUrlop', { pracownikId: r.pracownikId, idWniosku: r.id, ...a }, { done: x => toast(`Zapisano — dni robocze: ${x.dni}`) }),
-        () => ui.edit(null), lockProps(locked)));
+        () => ui.edit(null), lockProps(locked), ui.st));
     return card(lista.length ? lista.map(r => r.id && ui.editing === r.id ? editRow(r) : el('div', { class: 'row' },
       el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${r.typ}`,
         el('div', { class: 'sub' }, `${fmtDate(r.dataOd)} – ${fmtDate(r.dataDo)} · ${dniTxt(r.dni)}${r.uwagi ? ' · ' + r.uwagi : ''}`)),
@@ -142,25 +147,39 @@ function nieobecnosci(ctx, alive, getMonth, onChanged) {
 }
 
 // Formularze edycji (wspólne dla sekcji miesiąca i Historii pracownika); save(pola) zapisuje po walidacji.
+// st = { draft, error }: wartości wpisane przez admina przeżywają przerysowanie (zapis w toku, błąd serwera).
 const dniTxt = n => `${n} ${plural(+n, ['dzień', 'dni', 'dni'])}`;
-function urlopForm(ctx, x, save, cancel, props) {
+const nowyStan = () => ({ draft: {}, error: '' });
+function zDraftem(st, pola) {
+  Object.entries(pola).forEach(([k, input]) => {
+    if (st.draft[k] !== undefined) input.value = st.draft[k];
+    const zapisz = () => { st.draft[k] = input.value; };
+    input.addEventListener('input', zapisz);
+    input.addEventListener('change', zapisz);
+  });
+}
+const bladZapisu = st => st.error ? el('div', { class: 'msg err', role: 'alert', style: 'flex-basis:100%' }, 'Nie zapisano: ' + st.error) : null;
+const zapiszBtn = (ok, props) => sbtn(props && props.disabled ? 'Zapisywanie…' : 'Zapisz', ok, props);
+function urlopForm(ctx, x, save, cancel, props, st = nowyStan()) {
   const typ = wybor((ctx.init && ctx.init.typyNieobecnosci) || [], x.typUrlopu || x.typ), od = dataInput(x.dataOd), doo = dataInput(x.dataDo), uw = uwagiInput(x.uwagi);
+  zDraftem(st, { typ, od, doo, uw });
   const ok = () => {
     if (!od.value || !doo.value) { toast('Podaj daty od i do.', 'err'); return; }
     if (od.value > doo.value) { toast('Data „od” musi być przed datą „do”.', 'err'); return; }
     save({ typ: typ.value, dataOd: od.value, dataDo: doo.value, uwagi: uw.value.trim() });
   };
-  return el('div', { class: 'edit' }, typ, od, doo, uw, sbtn('Zapisz', ok, props), sbtn('Anuluj', cancel));
+  return el('div', { class: 'edit' }, typ, od, doo, uw, zapiszBtn(ok, props), sbtn('Anuluj', cancel), bladZapisu(st));
 }
-function wyjscieForm(x, save, cancel, props) {
+function wyjscieForm(x, save, cancel, props, st = nowyStan()) {
   const rodzaj = wybor(TYPY_WYJ, x.rodzaj), od = czasInput(x.od), doo = czasInput(x.do), uw = uwagiInput(x.uwagi);
+  zDraftem(st, { rodzaj, od, doo, uw });
   const ok = () => {
     const bad = zlyCzas(od.value, doo.value);
     if (bad) { toast(bad, 'err'); return; }
     if (!confirmOvernight(od.value, doo.value)) return;
     save({ rodzaj: rodzaj.value, godzOd: od.value, godzDo: doo.value, uwagi: uw.value.trim() });
   };
-  return el('div', { class: 'edit' }, rodzaj, od, doo, uw, sbtn('Zapisz', ok, props), sbtn('Anuluj', cancel));
+  return el('div', { class: 'edit' }, rodzaj, od, doo, uw, zapiszBtn(ok, props), sbtn('Anuluj', cancel), bladZapisu(st));
 }
 
 // Nadgodziny z wpisów historii: suma za miesiąc (osobno soboty) i lista dni z nadgodzinami.
@@ -255,14 +274,14 @@ const TYPY_WYJ = ['Wyjście prywatne', 'Odpracowanie'];
 function historia(ctx, alive, getMonth, onChanged) {
   const select = el('select', { class: 'field' }, el('option', { value: '' }, 'Wczytywanie…'));
   const body = el('div');
-  let seq = 0, lastId = null, lastRok = null, lastKey = null, data = null, editing = null, busy = 0;
+  let seq = 0, lastId = null, lastRok = null, lastKey = null, data = null, editing = null, busy = 0, est = nowyStan();
   const pdf = pdfButton(ctx, 'Karta PDF', 'pdfKartaPracownika', () => ({ pracownikId: select.value, ...getMonth() }), 'btn btn-pdf');
   pdf.hidden = true;
   const zest = zestawienieUrlopow(ctx, alive, () => select.value, getMonth);
   zest.node.hidden = true;
   const lp = () => lockProps(busy > 0);
-  const startEdit = key => { editing = key; paint(); };
-  const cancel = sbtn('Anuluj', () => { editing = null; paint(); });
+  const startEdit = key => { editing = key; est = nowyStan(); paint(); };
+  const stopEdit = () => { editing = null; paint(); };
 
   // Zmiana w arkuszu; po niej zawsze świeże dane (numery wierszy mogły się przesunąć).
   async function act(action, args, { confirmMsg, okMsg = 'Zapisano.' } = {}) {
@@ -270,7 +289,7 @@ function historia(ctx, alive, getMonth, onChanged) {
     busy++; paint();
     try {
       const res = await call(ctx, action, { pracownikId: select.value, ...args });
-      if (res) { editing = null; toast(typeof okMsg === 'function' ? okMsg(res.data) : okMsg); if (onChanged) onChanged(); }
+      if (res) { editing = null; toast(typeof okMsg === 'function' ? okMsg(res.data) : okMsg); if (onChanged) onChanged(); } else est.error = lastError;
     } finally { busy--; }
     load();
   }
@@ -278,6 +297,7 @@ function historia(ctx, alive, getMonth, onChanged) {
   function godzRow(x) {
     if (editing === 'g' + x.wiersz) {
       const od = czasInput(x.od), doo = czasInput(x.do), uw = uwagiInput(x.uwagi);
+      zDraftem(est, { od, doo, uw });
       const save = () => {
         const bad = zlyCzas(od.value, doo.value);
         if (bad) { toast(bad, 'err'); return; }
@@ -286,7 +306,7 @@ function historia(ctx, alive, getMonth, onChanged) {
           { okMsg: d => `Poprawiono — ${fmtH(d.przepracowane)}` + (d.nadgodziny > 0.001 ? `, nadgodziny ${fmtH(d.nadgodziny)}` : '') });
       };
       return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, x.data)),
-        el('div', { class: 'edit' }, od, doo, uw, sbtn('Zapisz', save, lp()), cancel));
+        el('div', { class: 'edit' }, od, doo, uw, zapiszBtn(save, lp()), sbtn('Anuluj', stopEdit), bladZapisu(est)));
     }
     return el('div', { class: 'row' },
       el('span', { class: 'grow' }, `${x.data} · ${x.od}–${x.do} · `, el('b', null, fmtH(x.godz)), x.nadg > 0.001 ? ` +${fmtH(x.nadg)}` : '', x.uwagi ? el('div', { class: 'sub' }, x.uwagi) : null),
@@ -298,7 +318,7 @@ function historia(ctx, alive, getMonth, onChanged) {
     if (x.id && editing === 'u' + x.id) {
       return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, 'Edycja nieobecności'), ' ', statusBadge(x.status)),
         urlopForm(ctx, x, a => act('adminEdytujUrlop', { idWniosku: x.id, ...a }, { okMsg: d => `Zapisano — dni robocze: ${d.dni}` }),
-          () => { editing = null; paint(); }, lp()));
+          stopEdit, lp(), est));
     }
     const decyzja = st => act('ustawStatusUrlopu', { idWniosku: x.id, status: st },
       { confirmMsg: `${st === 'Zatwierdzone' ? 'Zatwierdzić' : 'Odrzucić'}: ${x.typUrlopu}, ${x.dataOd} – ${x.dataDo}? Pracownik dostanie e-mail.`, okMsg: st === 'Zatwierdzone' ? 'Zatwierdzono.' : 'Odrzucono.' });
@@ -316,7 +336,7 @@ function historia(ctx, alive, getMonth, onChanged) {
   const wyjEdit = x => editing !== 'w' + x.wiersz ? null
     : el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, fmtDate(x.data)), ' ', statusBadge(x.status)),
       wyjscieForm(x, a => act('adminEdytujWyjscie', { ...wyjKey(x), ...a }, { okMsg: d => `Zapisano — ${fmtH(d.godziny)}` }),
-        () => { editing = null; paint(); }, lp()));
+        stopEdit, lp(), est));
   const wyjTools = x => el('span', { class: 'edit' },
     x.status !== 'Zatwierdzone' ? sbtn('✓ Zatwierdź', () => act('adminWyjscieStatus', { ...wyjKey(x), status: 'Zatwierdzone' }, { okMsg: 'Zatwierdzono.' }), lp()) : null,
     x.status !== 'Odrzucone' ? sbtn('✕ Odrzuć', () => act('adminWyjscieStatus', { ...wyjKey(x), status: 'Odrzucone' }, { okMsg: 'Odrzucono.' }), lp(), true) : null,
