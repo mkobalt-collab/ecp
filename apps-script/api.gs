@@ -386,6 +386,10 @@ function apiAdminEdytujWyjscie_(a) {
   const c = apiCzasy_(a);
   if (c.ok === false) return c;
   const rodzaj = a.rodzaj === 'Odpracowanie' || a.rodzaj === API_RODZAJ_ODBIOR_ ? a.rodzaj : 'Wyjście prywatne';
+  if (rodzaj === API_RODZAJ_ODBIOR_) {
+    const brak = apiSprawdzOdbior_(a.pracownikId, a.data, c.h, a.wiersz);
+    if (brak) return brak;
+  }
   return apiWithLock_(function () {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
     const w = apiWierszWpisu_(sheet, a.wiersz, a.pracownikId, 5, a.data);
@@ -552,25 +556,53 @@ const API_RODZAJ_ODBIOR_ = 'Odbiór nadgodzin';
 const API_ODBIOR_MNOZNIK_ = 1.5;
 
 // GS zapiszWyjscie zna tylko „Wyjście prywatne” i „Odpracowanie” — odbiór zapisujemy sami, w tym samym układzie.
-function apiZapiszOdbior_(d) {
+function apiZapiszOdbior_(d, status) {
   const c = apiCzasy_(d);
   if (c.ok === false) return c;
   if (!apiIsoDnia_(d.data)) return { ok: false, error: 'Podaj datę.' };
+  const brak = apiSprawdzOdbior_(d.pracownikId, d.data, c.h, null);
+  if (brak) return brak;
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
   if (!sheet) return { ok: false, error: 'Brak arkusza Wyjścia.' };
   const u = apiGetUser_(d.pracownikId);
   sheet.appendRow([new Date(), d.pracownikId, u ? (String(u.imie || '') + ' ' + String(u.nazwisko || '')).trim() : d.pracownikId,
-    API_RODZAJ_ODBIOR_, new Date(d.data), d.godzOd, d.godzDo, c.h, d.uwagi || '', 'Oczekuje']);
+    API_RODZAJ_ODBIOR_, new Date(d.data), d.godzOd, d.godzDo, c.h, d.uwagi || '', status || 'Oczekuje']);
   return { ok: true, rodzaj: API_RODZAJ_ODBIOR_, godziny: c.h.toFixed(2), wiersz: sheet.getLastRow() };
 }
 
-// Godziny odbioru: { pracownikId: { zatw, oczek } } z roku (i opcjonalnie miesiąca 'yyyy-MM').
-function apiOdbioryGodzin_(rok, ym) {
+// Ile nadgodzin pracownik może jeszcze odebrać w miesiącu daty odbioru: nadgodziny miesiąca (jak w raporcie,
+// po odjęciu sobót odebranych dniem wolnym) minus odbiory zatwierdzone i oczekujące (÷ 1,5).
+// pominWiersz — odbiór właśnie edytowany (jego godziny nie zajmują puli).
+function apiNadgodzinyDoOdbioru_(pracownikId, data, pominWiersz) {
+  const iso = apiIsoDnia_(data);
+  if (!iso) return { ok: false, error: 'Podaj datę.' };
+  const rok = +iso.slice(0, 4), miesiac = +iso.slice(5, 7), ym = iso.slice(0, 7), pid = String(pracownikId).trim();
+  const n = apiDaneKsiegowosc_(rok, miesiac).nadgodziny.filter(function (x) { return x.id === pid; })[0];
+  const razem = n ? n.pnpt + n.sobota : 0;
+  const o = apiOdbioryGodzin_(String(rok), ym, pominWiersz)[pid] || { zatw: 0, oczek: 0 };
+  const r2 = function (x) { return Math.round(x * 100) / 100; };
+  const dostepne = Math.max(0, razem - (o.zatw + o.oczek) / API_ODBIOR_MNOZNIK_);
+  return { rok: rok, miesiac: miesiac, nadgodziny: r2(razem), odebraneWolne: r2(o.zatw), oczekujeWolne: r2(o.oczek),
+    dostepne: r2(dostepne), dostepneWolne: r2(dostepne * API_ODBIOR_MNOZNIK_) };
+}
+
+// Czy odbiór h godzin wolnego mieści się w nadgodzinach miesiąca -> null albo { ok:false, error }.
+function apiSprawdzOdbior_(pracownikId, data, h, pominWiersz) {
+  const d = apiNadgodzinyDoOdbioru_(pracownikId, data, pominWiersz);
+  if (d.ok === false) return d;
+  if (h > d.dostepneWolne + 0.001) {
+    return { ok: false, error: 'Za mało nadgodzin w tym miesiącu: do odbioru ' + d.dostepne + ' h nadgodzin = ' + d.dostepneWolne + ' h wolnego (1 h = 1,5 h).' };
+  }
+  return null;
+}
+
+// Godziny odbioru: { pracownikId: { zatw, oczek } } z roku (i opcjonalnie miesiąca 'yyyy-MM'); pominWiersz — pomijany wiersz.
+function apiOdbioryGodzin_(rok, ym, pominWiersz) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
   const out = {};
   if (!sheet || sheet.getLastRow() < 2) return out;
-  sheet.getDataRange().getValues().slice(1).forEach(function (r) {
-    if (String(r[3]).trim() !== API_RODZAJ_ODBIOR_) return;
+  sheet.getDataRange().getValues().slice(1).forEach(function (r, i) {
+    if (String(r[3]).trim() !== API_RODZAJ_ODBIOR_ || (pominWiersz && i + 2 === parseInt(pominWiersz, 10))) return;
     const iso = apiIsoDnia_(r[4]);
     if (!iso || iso.slice(0, 4) !== String(rok) || (ym && iso.slice(0, 7) !== ym)) return;
     const id = String(r[1]).trim(), h = parseFloat(r[7]) || 0, st = String(r[9] || '').trim();
@@ -784,6 +816,7 @@ const API_ACTIONS_ = {
     return apiSaldoBezOdbioru_(getSaldoWyjsc(id), apiOdbioryGodzin_(String(new Date().getFullYear()))[String(id).trim()]);
   }),
   getSobotyDoOdbioru: apiUserAct_(function (id, a) { return apiSobotyDoOdbioru_(id, null); }),
+  getNadgodzinyDoOdbioru: apiUserAct_(function (id, a) { return apiNadgodzinyDoOdbioru_(id, a.data, null); }),
   getUrlopySummary: apiUserAct_(function (id, a) { return getUrlopySummary(id); }),
   getBrakujaceDni: apiUserAct_(function (id, a) { return getBrakujaceDni(id); }),
   korygujGodziny: apiUserAct_(function (id, a) {
@@ -812,6 +845,15 @@ const API_ACTIONS_ = {
     return w;
   }),
   getNadgodzinyMiesiac: apiAdminAct_(function (a) { return apiDaneKsiegowosc_(a.rok, a.miesiac); }),
+  getNadgodzinyDoOdbioruAdmin: apiAdminAct_(function (a) { return apiNadgodzinyDoOdbioru_(a.pracownikId, a.data, a.pominWiersz); }),
+  // admin wpisuje odbiór za pracownika — od razu zatwierdzony
+  adminDodajOdbior: apiAdminAct_(function (a) {
+    const u = apiGetUser_(a.pracownikId);
+    if (!u) return { ok: false, error: 'Nie znaleziono pracownika.' };
+    return apiWithLock_(function () {
+      return apiZapiszOdbior_({ pracownikId: u.id, data: a.data, godzOd: a.godzOd, godzDo: a.godzDo, uwagi: a.uwagi }, 'Zatwierdzone');
+    });
+  }),
   adminDodajGodziny: apiAdminAct_(function (a) { return apiAdminDodajGodziny_(a); }),
   zmienStatusWyjscia: apiAdminAct_(function (a) { return zmienStatusWyjscia(a.wiersz, a.status); }),
   adminUsunWyjscie: apiAdminAct_(function (a) { return adminUsunWyjscie(a.wiersz); }),

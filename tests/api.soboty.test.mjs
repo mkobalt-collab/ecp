@@ -115,10 +115,33 @@ test('saldo wyjść bez odbioru nadgodzin (pracownik i admin)', () => {
   assert.deepEqual(init.typyWyjsc, ['Wyjście prywatne', 'Odpracowanie', 'Odbiór nadgodzin']);
 });
 
-test('zapis odbioru nadgodzin przez kolejkę', () => {
+// listopad: nadgodziny 2 h (Pn–Pt) + 1 h (sobota po odjęciu 8 h) = 3 h; odbiory 3 h zatw. + 1 h oczek. = 4 h wolnego ÷ 1,5
+test('nadgodziny do odbioru w miesiącu', () => {
   const api = setup2();
-  const r = api.handle({ action: 'zapiszWyjscie', token: tok(api, 1), clientId: 'c1', args: { rodzaj: 'Odbiór nadgodzin', data: '2026-11-30', godzOd: '13:00', godzDo: '16:00', uwagi: 'x' } });
-  assert.equal(r.ok, true);
+  const r = api.handle({ action: 'getNadgodzinyDoOdbioru', token: tok(api, 1), args: { data: '2026-11-30' } }).data;
+  assert.deepEqual([r.nadgodziny, r.odebraneWolne, r.oczekujeWolne, r.dostepne, r.dostepneWolne], [3, 3, 1, 0.33, 0.5]);
+  // admin edytuje oczekujący odbiór (wiersz 3) — jego godzina wraca do puli
+  const a = api.handle({ action: 'getNadgodzinyDoOdbioruAdmin', token: tok(api, 2), args: { pracownikId: 1, data: '2026-11-25', pominWiersz: 3 } }).data;
+  assert.equal(a.dostepneWolne, 1.5);
+});
+
+test('zapis odbioru nadgodzin przez kolejkę: w puli zapisany, ponad pulę odrzucony', () => {
+  const api = setup2();
+  const z = (cid, od, doo) => api.handle({ action: 'zapiszWyjscie', token: tok(api, 1), clientId: cid, args: { rodzaj: 'Odbiór nadgodzin', data: '2026-11-30', godzOd: od, godzDo: doo, uwagi: 'x' } });
+  const nie = z('c0', '13:00', '14:00');
+  assert.equal(nie.code, 'REJECTED');
+  assert.match(nie.error, /Za mało nadgodzin/);
+  assert.equal(z('c1', '13:00', '13:30').ok, true);
   const row = api.sheets['Wyjścia']._rows.at(-1);
-  assert.deepEqual([row[1], row[2], row[3], row[5], row[6], row[7], row[8], row[9]], [1, 'Jan Kowalski', 'Odbiór nadgodzin', '13:00', '16:00', 3, 'x', 'Oczekuje']);
+  assert.deepEqual([row[1], row[2], row[3], row[5], row[6], row[7], row[8], row[9]], [1, 'Jan Kowalski', 'Odbiór nadgodzin', '13:00', '13:30', 0.5, 'x', 'Oczekuje']);
+});
+
+test('admin wpisuje odbiór za pracownika — od razu zatwierdzony, w granicach puli', () => {
+  const api = setup2();
+  const call = args => api.handle({ action: 'adminDodajOdbior', token: tok(api, 2), args: { pracownikId: '1', data: '2026-11-30', ...args } });
+  assert.equal(call({ godzOd: '13:00', godzDo: '15:00' }).code, 'REJECTED');
+  assert.equal(call({ godzOd: '13:00', godzDo: '13:30', uwagi: 'reszta z soboty' }).ok, true);
+  const row = api.sheets['Wyjścia']._rows.at(-1);
+  assert.deepEqual([row[3], row[7], row[8], row[9]], ['Odbiór nadgodzin', 0.5, 'reszta z soboty', 'Zatwierdzone']);
+  assert.equal(api.handle({ action: 'adminDodajOdbior', token: tok(api, 1), args: { pracownikId: '1', data: '2026-11-30', godzOd: '13:00', godzDo: '13:30' } }).code, 'FORBIDDEN');
 });

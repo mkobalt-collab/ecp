@@ -114,12 +114,12 @@ test('ustawStatusUrlopu forbidden for non-admin', () => {
   assert.equal(api.handle(req(api, 1, 'ustawStatusUrlopu', { idWniosku: 'W-2', status: 'x' })).code, 'FORBIDDEN');
 });
 
-const USER_ACTIONS = ['init', 'zapiszGodziny', 'zapiszUrlop', 'zapiszWyjscie', 'getMojeWpisy', 'getSaldoWyjsc', 'getSobotyDoOdbioru',
+const USER_ACTIONS = ['init', 'zapiszGodziny', 'zapiszUrlop', 'zapiszWyjscie', 'getMojeWpisy', 'getSaldoWyjsc', 'getSobotyDoOdbioru', 'getNadgodzinyDoOdbioru',
   'getUrlopySummary', 'getBrakujaceDni', 'korygujGodziny', 'usunGodziny', 'usunNieobecnosc', 'usunWyjscie', 'mojaKarta'];
 const ADMIN_ACTIONS = ['getWnioskiOczekujace', 'ustawStatusUrlopu', 'pdfWniosku', 'getWyjsciaAdmin', 'zmienStatusWyjscia',
   'adminUsunWyjscie', 'getNieobecnosciAdmin', 'adminUsunNieobecnosc', 'getPracownicy', 'getHistoriaPracownika',
   'getRaportMiesieczny', 'pdfRaportMiesieczny', 'pdfKartyEwidencji', 'pdfNadgodziny', 'pdfWnioskiMiesiaca',
-  'pdfKsiegowosc', 'pdfZestawienie', 'pdfKartaPracownika', 'getUrlopyZakres', 'pdfUrlopyZakres', 'adminKorygujGodziny', 'adminUsunGodziny', 'adminEdytujWyjscie', 'adminWyjscieStatus', 'adminUsunWyjscieH', 'adminEdytujUrlop', 'adminUsunUrlop', 'getSobotyDoOdbioruAdmin', 'getNadgodzinyMiesiac', 'adminDodajGodziny'];
+  'pdfKsiegowosc', 'pdfZestawienie', 'pdfKartaPracownika', 'getUrlopyZakres', 'pdfUrlopyZakres', 'adminKorygujGodziny', 'adminUsunGodziny', 'adminEdytujWyjscie', 'adminWyjscieStatus', 'adminUsunWyjscieH', 'adminEdytujUrlop', 'adminUsunUrlop', 'getSobotyDoOdbioruAdmin', 'getNadgodzinyMiesiac', 'adminDodajGodziny', 'getNadgodzinyDoOdbioruAdmin', 'adminDodajOdbior'];
 
 test('every spec action is registered with the right role', () => {
   const api = setup();

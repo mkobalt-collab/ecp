@@ -1,4 +1,4 @@
-import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem, RODZAJ_ODBIOR, wyjscieWyglad } from '../ui.js';
+import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem, RODZAJ_ODBIOR, wyjscieWyglad, odbiorPula } from '../ui.js';
 import { offerPdf } from '../pdf.js';
 import { NetworkError } from '../api.js';
 
@@ -222,7 +222,8 @@ function nadgodzinyMiesiaca(ctx, alive, getMonth) {
 }
 
 // Nadgodziny z wpisów historii: suma za miesiąc (osobno soboty) i lista dni z nadgodzinami.
-function nadgodzinyCard(godziny) {
+// extra — dodatkowy element na dole karty (np. odbiór nadgodzin przez admina).
+function nadgodzinyCard(godziny, extra = null) {
   const dni = godziny.filter(x => (parseFloat(x.nadg) || 0) > 0.001);
   const suma = dni.reduce((s, x) => s + (parseFloat(x.nadg) || 0), 0);
   const soboty = dni.filter(x => x.sobota).reduce((s, x) => s + (parseFloat(x.nadg) || 0), 0);
@@ -234,7 +235,7 @@ function nadgodzinyCard(godziny) {
         ...dni.map(x => el('div', { class: 'row' },
           el('span', { class: 'grow' }, `${x.data}${tag(x)}`, el('div', { class: 'sub' }, `przepracowane ${fmtH(x.godz)}`)),
           el('b', null, '+' + fmtH(x.nadg))))]
-      : note('Brak nadgodzin w tym miesiącu.'));
+      : note('Brak nadgodzin w tym miesiącu.'), extra);
 }
 
 // Wyjścia i odpracowania wybranego pracownika (z getWyjsciaAdmin): lista z miesiąca + saldo roczne zatwierdzonych.
@@ -371,6 +372,29 @@ function historia(ctx, alive, getMonth, onChanged) {
         sbtn('🗑 Usuń', () => act('adminUsunUrlop', { idWniosku: x.id }, { confirmMsg: `Usunąć: ${x.typUrlopu}, ${x.dataOd} – ${x.dataDo}?`, okMsg: 'Usunięto.' }), lp(), true)) : null);
   }
 
+  // Admin wpisuje odbiór nadgodzin za pracownika (1 h nadgodzin = 1,5 h wolnego) — od razu zatwierdzony,
+  // w granicach nadgodzin miesiąca daty odbioru.
+  function odbiorNadg() {
+    if (editing !== 'odbior') return el('div', { class: 'row', style: 'border:0;padding-bottom:0' }, sbtn('⏱ Odbierz nadgodziny', () => startEdit('odbior'), lp()));
+    const m = getMonth(), dzis = new Date();
+    const domyslna = dzis.getFullYear() === m.rok && dzis.getMonth() + 1 === m.miesiac
+      ? `${m.rok}-${String(m.miesiac).padStart(2, '0')}-${String(dzis.getDate()).padStart(2, '0')}` : `${m.rok}-${String(m.miesiac).padStart(2, '0')}-01`;
+    const data = el('input', { class: 'field', type: 'date', value: domyslna }), od = czasInput(''), doo = czasInput(''), uw = uwagiInput('');
+    zDraftem(est, { data, od, doo, uw });
+    const pula = odbiorPula(d => call(ctx, 'getNadgodzinyDoOdbioruAdmin', { pracownikId: select.value, data: d }).then(r => r ? r.data : null), { data, od, doo });
+    pula.style.flexBasis = '100%';
+    pula.reload();
+    const save = () => {
+      if (!data.value) { toast('Podaj datę.', 'err'); return; }
+      const bad = zlyCzas(od.value, doo.value) || pula.blad();
+      if (bad) { toast(bad, 'err'); return; }
+      act('adminDodajOdbior', { data: data.value, godzOd: od.value, godzDo: doo.value, uwagi: uw.value.trim() },
+        { okMsg: d => `Odebrano ${fmtH(+d.godziny)} wolnego = ${fmtH(+d.godziny / 1.5)} nadgodzin` });
+    };
+    return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, 'Odbiór nadgodzin'), el('div', { class: 'sub' }, '1 h nadgodzin = 1,5 h wolnego, od razu zatwierdzony')),
+      el('div', { class: 'edit' }, data, od, doo, uw, pula, zapiszBtn(save, lp()), sbtn('Anuluj', stopEdit), bladZapisu(est)));
+  }
+
   // Admin uzupełnia brakujący dzień pracy pracownika (jeden wpis na dzień, jak w aplikacji pracownika).
   function dodajDzien() {
     if (editing !== 'nowy') return el('div', { class: 'row', style: 'border:0;padding-bottom:0' }, sbtn('➕ Dodaj dzień pracy', () => startEdit('nowy'), lp()));
@@ -407,7 +431,7 @@ function historia(ctx, alive, getMonth, onChanged) {
     const g = data.h.godziny || [], u = data.h.urlopy || [];
     fill(body,
       card(el('div', { class: 'flabel' }, 'Godziny'), g.length ? g.map(godzRow) : note('Brak godzin w tym miesiącu.'), dodajDzien()),
-      nadgodzinyCard(g),
+      nadgodzinyCard(g, odbiorNadg()),
       card(el('div', { class: 'flabel' }, 'Urlopy i nieobecności'), u.length ? u.map(urlopRow) : note('Brak nieobecności w tym miesiącu.')),
       wyjsciaCard(data.wyj, data.id, { edit: wyjEdit, tools: wyjTools }));
   }

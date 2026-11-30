@@ -117,6 +117,11 @@ const ACTIONS = {
     const rodzaj = a.rodzaj === 'Odpracowanie' || a.rodzaj === 'Odbiór nadgodzin' ? a.rodzaj : 'Wyjście prywatne';
     state.wyj.push({ wiersz, pid: u.id, pracownik: `${u.imie} ${u.nazwisko}`, rodzaj, data: a.data, od: a.godzOd, do: a.godzDo, godziny: +h.toFixed(2), uwagi: a.uwagi || '', status: 'Oczekuje' });
     return { rodzaj, godziny: h.toFixed(2), wiersz };
+  }, (a, u) => {
+    const bad = defaultCheck(a);
+    if (bad || a.rodzaj !== 'Odbiór nadgodzin') return bad;
+    const p = pulaOdbioru(u.id, a.data, null);
+    return hours(a.godzOd, a.godzDo) > p.dostepneWolne + 0.001 ? `Za mało nadgodzin w tym miesiącu: do odbioru ${p.dostepne} h nadgodzin = ${p.dostepneWolne} h wolnego (1 h = 1,5 h).` : null;
   }) },
   getMojeWpisy: { role: 'user', run: (u, a) => {
     const t = today();
@@ -196,8 +201,9 @@ const ACTIONS = {
       .sort((x, y) => (x.status === 'Oczekuje' ? 0 : 1) - (y.status === 'Oczekuje' ? 0 : 1) || y.data.localeCompare(x.data));
     const m = {};
     state.wyj.filter(w => w.status === 'Zatwierdzone' && new Date(w.data).getFullYear() === rok).forEach(w => {
-      const s = m[w.pid] = m[w.pid] || { pracownikId: w.pid, pracownik: w.pracownik, wyjsciaH: 0, odpracowaneH: 0, zdarzenia: [] };
-      if (w.rodzaj === 'Odpracowanie') s.odpracowaneH += w.godziny; else s.wyjsciaH += w.godziny;
+      const s = m[w.pid] = m[w.pid] || { pracownikId: w.pid, pracownik: w.pracownik, wyjsciaH: 0, odpracowaneH: 0, odbiorNadgodzinH: 0, zdarzenia: [] };
+      if (w.rodzaj === 'Odbiór nadgodzin') s.odbiorNadgodzinH += w.godziny; // jak api.gs: poza saldem do odrobienia
+      else if (w.rodzaj === 'Odpracowanie') s.odpracowaneH += w.godziny; else s.wyjsciaH += w.godziny;
       s.zdarzenia.push({ data: w.data, od: w.od, do: w.do, godziny: w.godziny, rodzaj: w.rodzaj });
     });
     const salda = Object.values(m).map(s => ({ ...s, doOdrobienia: +(s.wyjsciaH - s.odpracowaneH).toFixed(2) })).sort((a, b) => b.doOdrobienia - a.doOdrobienia);
@@ -290,6 +296,16 @@ const ACTIONS = {
     });
     return { nadgodziny: out, odebrane, urlopy: [] };
   } },
+  getNadgodzinyDoOdbioruAdmin: { role: 'admin', run: (a, args) => pulaOdbioru(args.pracownikId, args.data, args.pominWiersz) },
+  getNadgodzinyDoOdbioru: { role: 'user', run: (u, args) => pulaOdbioru(u.id, args.data, null) },
+  adminDodajOdbior: { role: 'admin', run: (a, args) => {
+    const u = byId(args.pracownikId);
+    if (!u) return { ok: false, error: 'Nie znaleziono pracownika.' };
+    const h = hours(args.godzOd, args.godzDo), p = pulaOdbioru(u.id, args.data, null);
+    if (h > p.dostepneWolne + 0.001) return { ok: false, error: `Za mało nadgodzin w tym miesiącu: do odbioru ${p.dostepne} h nadgodzin = ${p.dostepneWolne} h wolnego (1 h = 1,5 h).` };
+    state.wyj.push({ wiersz: state.nextRow++, pid: u.id, pracownik: `${u.imie} ${u.nazwisko}`, rodzaj: 'Odbiór nadgodzin', data: args.data, od: args.godzOd, do: args.godzDo, godziny: +h.toFixed(2), uwagi: args.uwagi || '', status: 'Zatwierdzone' });
+    return { ok: true, rodzaj: 'Odbiór nadgodzin', godziny: h.toFixed(2) };
+  } },
   adminDodajGodziny: { role: 'admin', run: (a, args) => {
     if (!byId(args.pracownikId)) return { ok: false, error: 'Nie znaleziono pracownika.' };
     if (state.godziny.some(g => g.pid === args.pracownikId && g.data === args.data)) return { ok: false, error: 'Pracownik ma już wpis na ten dzień — popraw istniejący.' };
@@ -327,6 +343,16 @@ function sobotyDoOdbioru(pid, pominId) {
     .map(([iso, nazwa]) => ({ data: iso, nazwa, powod: isSat(iso) ? 'sobota' : 'przepracowane', godziny: moje.filter(g => g.data === iso).reduce((t, g) => t + g.przepracowane, 0) }))
     .sort((a, b) => b.data.localeCompare(a.data));
   return { lista, swieta };
+}
+// jak api.gs apiNadgodzinyDoOdbioru_: nadgodziny miesiąca minus odbiory zatwierdzone i oczekujące (÷ 1,5)
+function pulaOdbioru(pid, data, pominWiersz) {
+  const rok = +data.slice(0, 4), miesiac = +data.slice(5, 7);
+  const n = ACTIONS.getNadgodzinyMiesiac.run(null, { rok, miesiac }).nadgodziny.find(x => x.id === pid);
+  const razem = n ? n.pnpt + n.sobota : 0;
+  const odb = state.wyj.filter(w => w.pid === pid && w.rodzaj === 'Odbiór nadgodzin' && w.wiersz !== +pominWiersz && inMonth(w.data, rok, miesiac));
+  const zatw = odb.filter(w => w.status === 'Zatwierdzone').reduce((t, w) => t + w.godziny, 0), oczek = odb.filter(w => w.status === 'Oczekuje').reduce((t, w) => t + w.godziny, 0);
+  const r2 = x => Math.round(x * 100) / 100, dost = Math.max(0, razem - (zatw + oczek) / 1.5);
+  return { rok, miesiac, nadgodziny: r2(razem), odebraneWolne: r2(zatw), oczekujeWolne: r2(oczek), dostepne: r2(dost), dostepneWolne: r2(dost * 1.5) };
 }
 const ZMIENIONY = 'Wpis zmienił się w arkuszu — odśwież historię i spróbuj ponownie.';
 const toIso = v => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(v || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(v || '').slice(0, 10); };

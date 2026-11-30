@@ -251,3 +251,40 @@ export const RODZAJ_ODBIOR = 'Odbiór nadgodzin';
 export const wyjscieWyglad = rodzaj => rodzaj === 'Odpracowanie' ? { ikona: '🔄', znak: '+', kolor: '--green', nazwa: 'odpracowanie' }
   : rodzaj === RODZAJ_ODBIOR ? { ikona: '⏱', znak: '−', kolor: '--blue', nazwa: 'odbiór nadgodzin' }
   : { ikona: '🚪', znak: '−', kolor: '--red', nazwa: 'wyjście' };
+
+// Pula odbioru nadgodzin w miesiącu wybranej daty (1 h nadgodzin = 1,5 h wolnego).
+// load(data) -> Promise<{miesiac, nadgodziny, odebraneWolne, oczekujeWolne, dostepne, dostepneWolne}|null>.
+// box.reload() — po zmianie daty; box.blad() — komunikat, gdy wpisany odbiór przekracza pulę (bez danych: '').
+export function odbiorPula(load, { data, od, doo }) {
+  const box = el('div', { class: 'pill' });
+  let pula = null, seq = 0;
+  const min = v => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
+  const godz = () => { if (!od.value || !doo.value) return 0; let m = min(doo.value) - min(od.value); if (m <= 0) m += 1440; return m / 60; };
+  const za = () => !!pula && godz() > pula.dostepneWolne + 0.001;
+  const paint = () => {
+    if (!pula) return;
+    const h = godz();
+    box.className = 'pill ' + (za() ? 'bad' : 'good');
+    fill(box,
+      el('div', null, `Do odbioru w ${MIESIAC_MIEJSC[pula.miesiac] || 'tym miesiącu'}: ${fmtH(pula.dostepne)} nadgodzin = ${fmtH(pula.dostepneWolne)} wolnego`),
+      el('div', { class: 'sub' }, `nadgodziny ${fmtH(pula.nadgodziny)}` + (pula.odebraneWolne > 0.001 ? ` · odebrane ${fmtH(pula.odebraneWolne)} wolnego` : '')
+        + (pula.oczekujeWolne > 0.001 ? ` · czeka na zatwierdzenie ${fmtH(pula.oczekujeWolne)} wolnego` : '')),
+      h ? el('div', null, `Ten odbiór: ${fmtH(h)} wolnego = ${fmtH(h / 1.5)} nadgodzin${za() ? ' — za mało nadgodzin' : ''}`) : null);
+  };
+  box.reload = () => {
+    const my = ++seq;
+    pula = null;
+    box.className = 'pill';
+    fill(box, data.value ? 'Sprawdzam nadgodziny…' : 'Wybierz datę.');
+    if (!data.value) return;
+    load(data.value).then(p => {
+      if (my !== seq) return;
+      pula = p;
+      if (p) paint(); else fill(box, 'Nie udało się sprawdzić nadgodzin (brak połączenia?) — sprawdzi to serwer przy zapisie.');
+    });
+  };
+  box.blad = () => za() ? `Za mało nadgodzin: do odbioru ${fmtH(pula.dostepneWolne)} wolnego (${fmtH(pula.dostepne)} nadgodzin).` : '';
+  data.addEventListener('change', box.reload);
+  [od, doo].forEach(i => { i.addEventListener('input', paint); i.addEventListener('change', paint); });
+  return box;
+}
