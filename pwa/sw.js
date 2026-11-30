@@ -1,4 +1,4 @@
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = `ecp-${VERSION}`;
 // Ścieżki względne (działa pod podścieżką GitHub Pages). Każdy plik ładowany przez aplikację musi tu być.
 const PRECACHE = [

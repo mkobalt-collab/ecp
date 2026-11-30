@@ -7,7 +7,7 @@ import { el, toast } from './ui.js';
 
 const TABS = [
   { id: 'godziny', label: 'Godziny' },
-  { id: 'urlop', label: 'Urlop' },
+  { id: 'urlop', label: 'Nieobecność' },
   { id: 'wyjscia', label: 'Wyjścia' },
   { id: 'wpisy', label: 'Wpisy' },
   { id: 'panel', label: 'Panel', admin: true },
