@@ -285,13 +285,20 @@ const ACTIONS = {
   pdfKartaPracownika: { role: 'admin', run: (a, args) => byId(args.pracownikId) ? { ok: true, base64: PDF_B64, nazwa: 'Karta_' + args.pracownikId + '.pdf' } : { ok: false, error: 'Nie znaleziono pracownika' } },
 };
 
-// jak api.gs apiSobotyDoOdbioru_: przepracowane soboty bez wskazanych w (nieodrzuconych) wnioskach o odbiór
+// jak api.gs apiSobotyDoOdbioru_: przepracowane soboty i święta (w sobotę albo przepracowane) bez wskazanych
+// w (nieodrzuconych) wnioskach o odbiór
+const SWIETA = [['2026-08-15', 'Wniebowzięcie NMP'], ['2026-11-11', 'Święto Niepodległości'], ['2026-12-26', 'Boże Narodzenie (2. dzień)']];
 function sobotyDoOdbioru(pid, pominId) {
-  const zajete = new Set(state.nieob.filter(n => n.pid === pid && n.typ === 'Odebranie dnia wolnego' && n.status !== 'Odrzucone' && n.id !== pominId)
-    .map(n => { const m = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i.exec(n.uwagi || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; }));
-  const lista = state.godziny.filter(g => g.pid === pid && isSat(g.data) && g.przepracowane > 0 && !zajete.has(g.data))
+  const ref = (re) => new Set(state.nieob.filter(n => n.pid === pid && n.typ === 'Odebranie dnia wolnego' && n.status !== 'Odrzucone' && n.id !== pominId)
+    .map(n => { const m = re.exec(n.uwagi || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; }));
+  const zajete = ref(/Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i), zajeteSw = ref(/Za [śs]wi[ęe]to\s+(\d{2})\.(\d{2})\.(\d{4})/i);
+  const moje = state.godziny.filter(g => g.pid === pid && g.przepracowane > 0);
+  const lista = moje.filter(g => isSat(g.data) && !zajete.has(g.data))
     .map(g => ({ data: g.data, godziny: g.przepracowane })).sort((a, b) => b.data.localeCompare(a.data));
-  return { lista };
+  const swieta = SWIETA.filter(([iso]) => !zajeteSw.has(iso) && (isSat(iso) || moje.some(g => g.data === iso)))
+    .map(([iso, nazwa]) => ({ data: iso, nazwa, powod: isSat(iso) ? 'sobota' : 'przepracowane', godziny: moje.filter(g => g.data === iso).reduce((t, g) => t + g.przepracowane, 0) }))
+    .sort((a, b) => b.data.localeCompare(a.data));
+  return { lista, swieta };
 }
 const ZMIENIONY = 'Wpis zmienił się w arkuszu — odśwież historię i spróbuj ponownie.';
 const toIso = v => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(v || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(v || '').slice(0, 10); };

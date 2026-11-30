@@ -1,4 +1,4 @@
-import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, sobotaPicker, sobotaZUwag, uwagiBezSoboty, uwagiZSobota } from '../ui.js';
+import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem } from '../ui.js';
 import { offerPdf } from '../pdf.js';
 import { NetworkError } from '../api.js';
 
@@ -160,17 +160,17 @@ function zDraftem(st, pola) {
 }
 const bladZapisu = st => st.error ? el('div', { class: 'msg err', role: 'alert', style: 'flex-basis:100%' }, 'Nie zapisano: ' + st.error) : null;
 const zapiszBtn = (ok, props) => sbtn(props && props.disabled ? 'Zapisywanie…' : 'Zapisz', ok, props);
-// x.pracownikId — potrzebny do listy sobót przy „Odebraniu dnia wolnego”.
+// x.pracownikId — potrzebny do listy sobót i świąt przy „Odebraniu dnia wolnego”.
 function urlopForm(ctx, x, save, cancel, props, st = nowyStan()) {
-  const typ = wybor((ctx.init && ctx.init.typyNieobecnosci) || [], x.typUrlopu || x.typ), od = dataInput(x.dataOd), doo = dataInput(x.dataDo), uw = uwagiInput(uwagiBezSoboty(x.uwagi));
+  const typ = wybor((ctx.init && ctx.init.typyNieobecnosci) || [], x.typUrlopu || x.typ), od = dataInput(x.dataOd), doo = dataInput(x.dataDo), uw = uwagiInput(uwagiBezOdbioru(x.uwagi));
   zDraftem(st, { typ, od, doo, uw });
   const sobotaBox = el('div', { style: 'flex-basis:100%' });
   let picker = null;
   const pokazSoboty = () => {
     const tak = typ.value === TYP_ODBIOR;
     if (tak && !picker) {
-      const load = () => call(ctx, 'getSobotyDoOdbioruAdmin', { pracownikId: x.pracownikId, pominId: x.id }).then(r => r ? r.data.lista : null);
-      picker = sobotaPicker(load, st.draft.sob !== undefined ? st.draft.sob : sobotaZUwag(x.uwagi));
+      const load = () => call(ctx, 'getSobotyDoOdbioruAdmin', { pracownikId: x.pracownikId, pominId: x.id }).then(r => r ? r.data : null);
+      picker = odbiorPicker(load, st.draft.sob !== undefined ? st.draft.sob : odbiorZUwag(x.uwagi));
       picker.select.addEventListener('change', () => { st.draft.sob = picker.select.value; });
       sobotaBox.append(picker);
     }
@@ -182,7 +182,7 @@ function urlopForm(ctx, x, save, cancel, props, st = nowyStan()) {
     if (!od.value || !doo.value) { toast('Podaj daty od i do.', 'err'); return; }
     if (od.value > doo.value) { toast('Data „od” musi być przed datą „do”.', 'err'); return; }
     const u = uw.value.trim();
-    save({ typ: typ.value, dataOd: od.value, dataDo: doo.value, uwagi: typ.value === TYP_ODBIOR && picker ? uwagiZSobota(picker.select.value, u) : u });
+    save({ typ: typ.value, dataOd: od.value, dataDo: doo.value, uwagi: typ.value === TYP_ODBIOR && picker ? uwagiZOdbiorem(picker.select.value, u) : u });
   };
   return el('div', { class: 'edit' }, typ, sobotaBox, od, doo, uw, zapiszBtn(ok, props), sbtn('Anuluj', cancel), bladZapisu(st));
 }

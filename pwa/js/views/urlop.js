@@ -1,4 +1,4 @@
-import { el, fill, field, fmtDate, cachedLoad, loadWpisy, statusBadge, todayIso, saveForm, TYP_ODBIOR, sobotaPicker, sobotaZUwag, uwagiBezSoboty, uwagiZSobota } from '../ui.js';
+import { el, fill, field, fmtDate, cachedLoad, loadWpisy, statusBadge, todayIso, saveForm, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem } from '../ui.js';
 
 function bar(label, used, limit, left) {
   const cls = left > 5 ? 'good' : left > 0 ? 'warn' : 'bad';
@@ -13,14 +13,14 @@ export function mount(container, ctx, prefill) {
   const od = el('input', { class: 'field', type: 'date', value: a.dataOd || todayIso() });
   const doo = el('input', { class: 'field', type: 'date', value: a.dataDo || a.dataOd || todayIso() });
   od.addEventListener('change', () => { if (doo.value < od.value) doo.value = od.value; });
-  const uwagi = el('textarea', { class: 'field', placeholder: 'dodatkowe informacje...' }, uwagiBezSoboty(a.uwagi));
-  // „Odebranie dnia wolnego” — wybór soboty, za którą pracownik odbiera dzień (lista z serwera, wymaga internetu)
+  const uwagi = el('textarea', { class: 'field', placeholder: 'dodatkowe informacje...' }, uwagiBezOdbioru(a.uwagi));
+  // „Odebranie dnia wolnego” — za którą sobotę / które święto pracownik odbiera dzień (lista z serwera, wymaga internetu)
   const sobotaBox = el('div');
   let picker = null;
   const pokazSoboty = () => {
     const tak = typ.value === TYP_ODBIOR;
     if (tak && !picker) {
-      picker = sobotaPicker(() => ctx.api.call('getSobotyDoOdbioru').then(r => r.ok ? r.data.lista : null).catch(() => null), sobotaZUwag(a.uwagi));
+      picker = odbiorPicker(() => ctx.api.call('getSobotyDoOdbioru').then(r => r.ok ? r.data : null).catch(() => null), odbiorZUwag(a.uwagi));
       sobotaBox.append(picker);
     }
     sobotaBox.hidden = !tak;
@@ -52,7 +52,7 @@ export function mount(container, ctx, prefill) {
     ctx, prefill, action: 'zapiszUrlop', title: 'Zgłoś nieobecność', submitLabel: 'Wyślij wniosek', color: 'var(--green)',
     controls: [field('Typ nieobecności', typ), sobotaBox, el('div', { class: 'row2' }, field('Data od', od), field('Data do', doo)), field('Uwagi', uwagi)],
     collect: () => ({ typ: typ.value, dataOd: od.value, dataDo: doo.value,
-      uwagi: typ.value === TYP_ODBIOR && picker ? uwagiZSobota(picker.select.value, uwagi.value.trim()) : uwagi.value.trim() }),
+      uwagi: typ.value === TYP_ODBIOR && picker ? uwagiZOdbiorem(picker.select.value, uwagi.value.trim()) : uwagi.value.trim() }),
     validate: v => !v.typ ? 'Wybierz typ nieobecności.' : !v.dataOd || !v.dataDo ? 'Wypełnij daty.' : v.dataDo < v.dataOd ? 'Data „do” nie może być wcześniejsza niż „od”.' : '',
     reset: () => { uwagi.value = ''; typ.value = ''; if (picker) { picker.remove(); picker = null; } pokazSoboty(); },
     onSaved: load,

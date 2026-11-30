@@ -464,17 +464,20 @@ function apiAdminUsunUrlop_(a) {
 
 const API_TYP_ODBIOR_ = 'Odebranie dnia wolnego';
 const API_SOBOTA_RE_ = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i;
+// Odbiór za święto (np. święto wypadające w sobotę): „Za święto DD.MM.RRRR” — nie wpływa na nadgodziny.
+const API_SWIETO_RE_ = /Za [śs]wi[ęe]to\s+(\d{2})\.(\d{2})\.(\d{4})/i;
 
-function apiSobotaZUwag_(uwagi) {
-  const m = String(uwagi === undefined || uwagi === null ? '' : uwagi).match(API_SOBOTA_RE_);
+function apiDataZUwag_(uwagi, re) {
+  const m = String(uwagi === undefined || uwagi === null ? '' : uwagi).match(re);
   return m ? m[3] + '-' + m[2] + '-' + m[1] : null;
 }
+function apiSobotaZUwag_(uwagi) { return apiDataZUwag_(uwagi, API_SOBOTA_RE_); }
 
 const apiJestSobota_ = function (iso) { return !!iso && new Date(iso + 'T12:00:00Z').getUTCDay() === 6; };
 
 // Soboty wskazane we wnioskach o odbiór: { 'pracownikId|yyyy-MM-dd': true }. Odrzucone pomijamy zawsze,
 // oczekujące tylko gdy tylkoZatwierdzone; pominId — wniosek właśnie edytowany (jego sobota ma być do wyboru).
-function apiOdebraneSoboty_(tylkoZatwierdzone, pominId) {
+function apiOdebraneSoboty_(tylkoZatwierdzone, pominId, re) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Urlopy');
   const out = {};
   if (!sheet || sheet.getLastRow() < 2) return out;
@@ -483,30 +486,49 @@ function apiOdebraneSoboty_(tylkoZatwierdzone, pominId) {
     const status = String(r[8] || '').trim() || 'Oczekuje';
     if (status === 'Odrzucone' || (tylkoZatwierdzone && status !== 'Zatwierdzone')) return;
     if (pominId && String(r[9]).trim() === String(pominId).trim()) return;
-    const iso = apiSobotaZUwag_(r[7]);
+    const iso = apiDataZUwag_(r[7], re || API_SOBOTA_RE_);
     if (iso) out[String(r[1]).trim() + '|' + iso] = true;
   });
   return out;
 }
 
-// Przepracowane soboty pracownika (od początku poprzedniego roku), jeszcze nie wskazane w żadnym wniosku o odbiór.
+// Do czego można odebrać dzień wolny (od początku poprzedniego roku), bez wskazanych już w innych wnioskach:
+// lista — przepracowane soboty; swieta — święta z arkusza „Święta” wypadające w sobotę (do końca roku)
+// albo przepracowane przez pracownika.
 function apiSobotyDoOdbioru_(pracownikId, pominId) {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Godziny');
-  const zajete = apiOdebraneSoboty_(false, pominId);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('Godziny');
+  const zajete = apiOdebraneSoboty_(false, pominId, API_SOBOTA_RE_);
+  const zajeteSw = apiOdebraneSoboty_(false, pominId, API_SWIETO_RE_);
   const pid = String(pracownikId).trim();
-  const od = (new Date().getFullYear() - 1) + '-01-01';
-  const lista = [];
+  const rok = new Date().getFullYear();
+  const od = (rok - 1) + '-01-01', doKonca = rok + '-12-31';
+  const lista = [], przepracowane = {};
   if (sheet && sheet.getLastRow() > 1) {
     sheet.getDataRange().getValues().slice(1).forEach(function (r) {
       if (String(r[1]).trim() !== pid) return;
       const iso = apiIsoDnia_(r[3]);
       const h = parseFloat(r[6]) || 0;
-      if (!apiJestSobota_(iso) || iso < od || h <= 0 || zajete[pid + '|' + iso]) return;
-      lista.push({ data: iso, godziny: h });
+      if (!iso || iso < od || h <= 0) return;
+      przepracowane[iso] = (przepracowane[iso] || 0) + h;
+      if (apiJestSobota_(iso) && !zajete[pid + '|' + iso]) lista.push({ data: iso, godziny: h });
     });
   }
-  lista.sort(function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : 0; });
-  return { lista: lista };
+  const swieta = [];
+  const shS = ss.getSheetByName('Święta');
+  if (shS && shS.getLastRow() > 1) {
+    shS.getDataRange().getValues().slice(1).forEach(function (r) {
+      const iso = apiIsoDnia_(r[0]);
+      if (!iso || iso < od || iso > doKonca || zajeteSw[pid + '|' + iso]) return;
+      const sob = apiJestSobota_(iso);
+      if (!sob && !przepracowane[iso]) return;
+      swieta.push({ data: iso, nazwa: String(r[1] || ''), powod: sob ? 'sobota' : 'przepracowane', godziny: przepracowane[iso] || 0 });
+    });
+  }
+  const malejaco = function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : 0; };
+  lista.sort(malejaco);
+  swieta.sort(malejaco);
+  return { lista: lista, swieta: swieta };
 }
 
 // ---------- raport dla księgowości (nadgodziny osobno Pn–Pt i sobota) ----------

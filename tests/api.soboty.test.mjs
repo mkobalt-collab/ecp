@@ -22,6 +22,7 @@ function setup() {
         G(1, d(2026, 11, 3), 8),
         G(1, d(2025, 12, 6), 3),   // sobota z poprzedniego roku — też do wyboru
         G(1, d(2024, 12, 7), 3),   // za stara
+        G(1, d(2026, 6, 4), 6),    // przepracowane Boże Ciało (czwartek)
       ],
       Urlopy: [
         ['ts', 'ID', 'P', 'Typ', 'Od', 'Do', 'Dni', 'Uwagi', 'Status', 'ID wniosku', 'Kto', 'Kiedy'],
@@ -29,7 +30,10 @@ function setup() {
         U(1, 'Odebranie dnia wolnego', d(2026, 11, 27), d(2026, 11, 27), 1, 'Oczekuje', 'Za sobotę 14.11.2026 · prośba', 'a2'),
         U(1, 'Odebranie dnia wolnego', d(2026, 11, 26), d(2026, 11, 26), 1, 'Odrzucone', 'Za sobotę 21.11.2026', 'a3'),
         U(1, 'Urlop wypoczynkowy', d(2026, 11, 9), d(2026, 11, 10), 2, 'Zatwierdzone', '', 'a4'),
+        U(1, 'Odebranie dnia wolnego', d(2026, 8, 20), d(2026, 8, 20), 1, 'Zatwierdzone', 'Za święto 15.08.2026', 'a5'),
       ],
+      'Święta': [['Data', 'Nazwa'], [d(2026, 8, 15), 'Wniebowzięcie NMP'], [d(2026, 11, 11), 'Święto Niepodległości'],
+        [d(2026, 12, 26), 'Boże Narodzenie (2. dzień)'], [d(2026, 6, 4), 'Boże Ciało']],
     },
   });
 }
@@ -47,6 +51,8 @@ test('soboty do odbioru: bez wskazanych w zatwierdzonych i oczekujących wnioska
   const r = api.handle({ action: 'getSobotyDoOdbioru', token: tok(api, 1), args: {} });
   assert.equal(r.ok, true);
   assert.deepEqual(r.data.lista, [{ data: '2026-11-21', godziny: 4 }, { data: '2025-12-06', godziny: 3 }]);
+  // święta: 26.12 (sobota), 04.06 (przepracowane); 15.08 już odebrane, 11.11 (środa, nieprzepracowane) — nie
+  assert.deepEqual(r.data.swieta.map(x => [x.data, x.powod]), [['2026-12-26', 'sobota'], ['2026-06-04', 'przepracowane']]);
   // admin edytuje wniosek a2 — jego sobota wraca na listę
   const a = api.handle({ action: 'getSobotyDoOdbioruAdmin', token: tok(api, 2), args: { pracownikId: 1, pominId: 'a2' } });
   assert.deepEqual(a.data.lista.map(x => x.data), ['2026-11-21', '2026-11-14', '2025-12-06']);

@@ -205,27 +205,41 @@ export function saveForm({ ctx, prefill, action, title, submitLabel, color, cont
   return form;
 }
 
-// „Odebranie dnia wolnego”: wybór odbieranej soboty. W uwagach wniosku zapisujemy „Za sobotę DD.MM.RRRR”
-// (API po tym rozpoznaje sobotę i po zatwierdzeniu nie liczy jej do nadgodzin w raporcie dla księgowości).
+// „Odebranie dnia wolnego”: za co odbierany jest dzień — przepracowaną sobotę albo święto (np. wypadające w sobotę).
+// W uwagach wniosku: „Za sobotę DD.MM.RRRR” / „Za święto DD.MM.RRRR”. API po zatwierdzeniu nie liczy odebranej
+// soboty do nadgodzin w raporcie dla księgowości; święto nie wpływa na nadgodziny.
+// Wartość pola: 'sob:yyyy-MM-dd' | 'swi:yyyy-MM-dd' | ''.
 export const TYP_ODBIOR = 'Odebranie dnia wolnego';
-const SOBOTA_RE = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})\s*(·\s*)?/i;
-export const sobotaZUwag = u => { const m = SOBOTA_RE.exec(String(u || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
-export const uwagiBezSoboty = u => String(u || '').replace(SOBOTA_RE, '').trim();
-export const uwagiZSobota = (iso, u) => iso ? `Za sobotę ${fmtDate(iso)}` + (u ? ' · ' + u : '') : u;
+const ODBIOR_RE = /Za (sobot[ęe]|[śs]wi[ęe]to)\s+(\d{2})\.(\d{2})\.(\d{4})\s*(·\s*)?/i;
+export const odbiorZUwag = u => {
+  const m = ODBIOR_RE.exec(String(u || ''));
+  return m ? (/^sobot/i.test(m[1]) ? 'sob:' : 'swi:') + `${m[4]}-${m[3]}-${m[2]}` : '';
+};
+export const uwagiBezOdbioru = u => String(u || '').replace(ODBIOR_RE, '').trim();
+export const uwagiZOdbiorem = (v, u) => {
+  if (!v) return u;
+  const [rodzaj, iso] = v.split(':');
+  return `Za ${rodzaj === 'sob' ? 'sobotę' : 'święto'} ${fmtDate(iso)}` + (u ? ' · ' + u : '');
+};
 
-// Pole „Za którą sobotę”; load() -> Promise<[{data, godziny}]|null> (null = nie udało się wczytać).
-export function sobotaPicker(load, wybrana = '') {
+// Pole „Za co odbierany dzień”; load() -> Promise<{lista, swieta}|null> (null = nie udało się wczytać).
+export function odbiorPicker(load, wybrana = '') {
   const select = el('select', { class: 'field' }, el('option', { value: '' }, 'Wczytywanie…'));
   const info = el('div', { class: 'sub' });
-  const opcja = (iso, h) => el('option', { value: iso, selected: iso === wybrana }, `${fmtDate(iso)}${h ? ` (${fmtH(h)})` : ''}`);
-  const node = el('div', null, field('Za którą sobotę', select), info);
-  load().then(lista => {
-    const ma = lista && lista.some(s => s.data === wybrana);
-    select.replaceChildren(el('option', { value: '' }, '— nie za sobotę —'),
-      wybrana && !ma ? opcja(wybrana) : null, ...(lista || []).map(s => opcja(s.data, s.godziny)));
+  const opcja = (v, txt) => el('option', { value: v, selected: v === wybrana }, txt);
+  const node = el('div', null, field('Za co odbierany dzień', select), info);
+  load().then(d => {
+    const sob = (d && d.lista) || [], sw = (d && d.swieta) || [];
+    const wszystkie = [...sob.map(s => 'sob:' + s.data), ...sw.map(s => 'swi:' + s.data)];
+    const [r0, iso0] = wybrana.split(':');
+    select.replaceChildren(el('option', { value: '' }, '— inny powód —'),
+      wybrana && !wszystkie.includes(wybrana) ? opcja(wybrana, `${r0 === 'sob' ? 'Sobota' : 'Święto'} ${fmtDate(iso0)}`) : null,
+      sob.length ? el('optgroup', { label: 'Przepracowane soboty' }, sob.map(s => opcja('sob:' + s.data, `${fmtDate(s.data)} (${fmtH(s.godziny)})`))) : null,
+      sw.length ? el('optgroup', { label: 'Święta' }, sw.map(s => opcja('swi:' + s.data,
+        `${fmtDate(s.data)} ${s.nazwa}${s.powod === 'sobota' ? ' (w sobotę)' : ` (przepracowane${s.godziny ? ' ' + fmtH(s.godziny) : ''})`}`))) : null);
     if (wybrana) select.value = wybrana;
-    info.textContent = !lista ? 'Nie udało się wczytać sobót (brak połączenia?).'
-      : !lista.length && !wybrana ? 'Brak przepracowanych sobót do odebrania.' : '';
+    info.textContent = !d ? 'Nie udało się wczytać listy (brak połączenia?).'
+      : !wszystkie.length && !wybrana ? 'Brak przepracowanych sobót ani świąt do odebrania.' : '';
     select.dispatchEvent(new Event('change'));
   });
   node.select = select;
