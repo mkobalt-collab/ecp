@@ -245,3 +245,9 @@ export function odbiorPicker(load, wybrana = '') {
   node.select = select;
   return node;
 }
+
+// Wyjścia: wygląd wpisu wg rodzaju. „Odbiór nadgodzin” (1 h nadgodzin = 1,5 h wolnego) nie wchodzi do salda do odrobienia.
+export const RODZAJ_ODBIOR = 'Odbiór nadgodzin';
+export const wyjscieWyglad = rodzaj => rodzaj === 'Odpracowanie' ? { ikona: '🔄', znak: '+', kolor: '--green', nazwa: 'odpracowanie' }
+  : rodzaj === RODZAJ_ODBIOR ? { ikona: '⏱', znak: '−', kolor: '--blue', nazwa: 'odbiór nadgodzin' }
+  : { ikona: '🚪', znak: '−', kolor: '--red', nazwa: 'wyjście' };

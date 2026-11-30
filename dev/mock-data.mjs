@@ -2,7 +2,7 @@
 // PIN 1111 = pracownik, 9999 = admin. Token: 'mock-<id>' (dowolny niepusty też przechodzi jako pracownik).
 const MIESIACE = ['', 'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
 const TYPY_NIEOB = ['Urlop wypoczynkowy', 'Urlop na żądanie', 'Chorobowe (L4)', 'Chorobowe na dziecko (L4)', 'Opieka nad dzieckiem', 'Urlop okolicznościowy', 'Delegacja', 'Praca zdalna', 'Odebranie dnia wolnego', 'Inne'];
-const TYPY_WYJ = ['Wyjście prywatne', 'Odpracowanie'];
+const TYPY_WYJ = ['Wyjście prywatne', 'Odpracowanie', 'Odbiór nadgodzin'];
 
 const USERS = {
   '1111': { id: 'P001', imie: 'Anna', nazwisko: 'Kowalska', stanowisko: 'Technik weterynarii', rola: 'pracownik' },
@@ -114,7 +114,7 @@ const ACTIONS = {
   zapiszWyjscie: { role: 'user', queued: true, run: (u, a, req) => zapisz(req, u, a => {
     const h = hours(a.godzOd, a.godzDo);
     const wiersz = state.nextRow++;
-    const rodzaj = a.rodzaj === 'Odpracowanie' ? 'Odpracowanie' : 'Wyjście prywatne';
+    const rodzaj = a.rodzaj === 'Odpracowanie' || a.rodzaj === 'Odbiór nadgodzin' ? a.rodzaj : 'Wyjście prywatne';
     state.wyj.push({ wiersz, pid: u.id, pracownik: `${u.imie} ${u.nazwisko}`, rodzaj, data: a.data, od: a.godzOd, do: a.godzDo, godziny: +h.toFixed(2), uwagi: a.uwagi || '', status: 'Oczekuje' });
     return { rodzaj, godziny: h.toFixed(2), wiersz };
   }) },
@@ -133,13 +133,14 @@ const ACTIONS = {
   getSaldoWyjsc: { role: 'user', run: (u) => {
     const rok = today().getFullYear();
     const rows = state.wyj.filter(w => w.pid === u.id && new Date(w.data).getFullYear() === rok);
-    let wyj = 0, odp = 0, ow = 0, oo = 0;
+    let wyj = 0, odp = 0, ow = 0, oo = 0, odb = 0;
     rows.forEach(r => {
+      if (r.rodzaj === 'Odbiór nadgodzin') { if (r.status === 'Zatwierdzone') odb += r.godziny; return; } // jak api.gs: poza saldem
       if (r.status === 'Zatwierdzone') { if (r.rodzaj === 'Odpracowanie') odp += r.godziny; else wyj += r.godziny; }
       else if (r.status === 'Oczekuje') { if (r.rodzaj === 'Odpracowanie') oo += r.godziny; else ow += r.godziny; }
     });
     const lista = rows.map(r => ({ rodzaj: r.rodzaj, data: r.data, od: r.od, do: r.do, godziny: r.godziny, uwagi: r.uwagi, status: r.status })).reverse().slice(0, 6);
-    return { doOdrobienia: +(wyj - odp).toFixed(2), wyjsciaH: +wyj.toFixed(2), odpracowaneH: +odp.toFixed(2), oczekujeWyj: +ow.toFixed(2), oczekujeOdpr: +oo.toFixed(2), lista };
+    return { doOdrobienia: +(wyj - odp).toFixed(2), wyjsciaH: +wyj.toFixed(2), odpracowaneH: +odp.toFixed(2), oczekujeWyj: +ow.toFixed(2), oczekujeOdpr: +oo.toFixed(2), odbiorNadgodzinH: +odb.toFixed(2), lista };
   } },
   getUrlopySummary: { role: 'user', run: (u) => {
     const rok = today().getFullYear();
@@ -269,6 +270,33 @@ const ACTIONS = {
   adminUsunUrlop: { role: 'admin', run: (a, args) => { const i = state.nieob.findIndex(x => x.id === args.idWniosku && x.pid === args.pracownikId); if (i < 0) return { ok: false, error: ZMIENIONY }; state.nieob.splice(i, 1); return { ok: true }; } },
   getSobotyDoOdbioru: { role: 'user', run: (u) => sobotyDoOdbioru(u.id, null) },
   getSobotyDoOdbioruAdmin: { role: 'admin', run: (a, args) => sobotyDoOdbioru(args.pracownikId, args.pominId) },
+  // jak api.gs apiDaneKsiegowosc_ (bez urlopów): sobota odebrana −8 h, odbiór w godzinach ÷ 1,5
+  getNadgodzinyMiesiac: { role: 'admin', run: (a, args) => {
+    const odebraneSob = new Set(state.nieob.filter(n => n.typ === 'Odebranie dnia wolnego' && n.status === 'Zatwierdzone')
+      .map(n => { const m = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i.exec(n.uwagi || ''); return m ? `${n.pid}|${m[3]}-${m[2]}-${m[1]}` : null; }));
+    const odebrane = [], out = [];
+    Object.values(USERS).forEach(u => {
+      let pnpt = 0, sobota = 0; const dni = [];
+      state.godziny.filter(g => g.pid === u.id && inMonth(g.data, args.rok, args.miesiac)).forEach(g => {
+        const sob = isSat(g.data); let n = sob ? g.przepracowane : Math.max(0, g.przepracowane - NAD);
+        if (sob && odebraneSob.has(`${u.id}|${g.data}`)) { const odj = Math.min(g.przepracowane, NAD); odebrane.push({ pracownik: `${u.imie} ${u.nazwisko}`, data: g.data, godziny: g.przepracowane, odjeto: odj }); n -= odj; }
+        if (sob) sobota += n; else pnpt += n;
+        if (n > 0.001) dni.push({ data: g.data, godziny: g.przepracowane, nadgodziny: n, sobota: sob });
+      });
+      const wolne = state.wyj.filter(w => w.pid === u.id && w.rodzaj === 'Odbiór nadgodzin' && w.status === 'Zatwierdzone' && inMonth(w.data, args.rok, args.miesiac)).reduce((t, w) => t + w.godziny, 0);
+      if (pnpt + sobota < 0.001 && !wolne) return;
+      const odeb = Math.min(pnpt + sobota, wolne / 1.5);
+      out.push({ id: u.id, pracownik: `${u.imie} ${u.nazwisko}`, stanowisko: u.stanowisko, pnpt, sobota, odbiorGodzin: wolne, odebrane: +odeb.toFixed(2), doWyplaty: +(pnpt + sobota - odeb).toFixed(2), dni });
+    });
+    return { nadgodziny: out, odebrane, urlopy: [] };
+  } },
+  adminDodajGodziny: { role: 'admin', run: (a, args) => {
+    if (!byId(args.pracownikId)) return { ok: false, error: 'Nie znaleziono pracownika.' };
+    if (state.godziny.some(g => g.pid === args.pracownikId && g.data === args.data)) return { ok: false, error: 'Pracownik ma już wpis na ten dzień — popraw istniejący.' };
+    const h = hours(args.godzOd, args.godzDo);
+    state.godziny.push({ wiersz: state.nextRow++, pid: args.pracownikId, data: args.data, od: args.godzOd, do: args.godzDo, przepracowane: +h.toFixed(2), nadgodziny: +nadg(args.data, h).toFixed(2), projekt: '', uwagi: args.uwagi || '' });
+    return { ok: true, przepracowane: h.toFixed(2), nadgodziny: nadg(args.data, h).toFixed(2) };
+  } },
   getUrlopyZakres: { role: 'admin', run: (a, args) => {
     const u = byId(args.pracownikId);
     if (!u) return { ok: false, error: 'Nie znaleziono pracownika.' };

@@ -93,7 +93,7 @@ test('init returns user and dictionaries', () => {
     data: {
       user: { id: 1, imie: 'Jan', nazwisko: 'Kowalski', stanowisko: 'Montażysta', rola: 'pracownik' },
       typyNieobecnosci: ['Urlop wypoczynkowy'],
-      typyWyjsc: ['Prywatne'],
+      typyWyjsc: ['Prywatne', 'Odbiór nadgodzin'], // odbiór nadgodzin dokłada API
     },
   });
 });

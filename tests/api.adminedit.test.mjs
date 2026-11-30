@@ -135,3 +135,22 @@ test('edycja przy włączonym filtrze: warunek zdjęty na czas zapisu i przywró
   assert.deepEqual(log, ['remove 5', 'write', 'set 5 KRYTERIUM-E']);
   assert.equal(sheets.Urlopy[1][4].getDate(), 6);
 });
+
+test('admin uzupełnia dzień pracy: GS zapiszGodziny z ID z arkusza, duplikat odrzucony', () => {
+  const rec = [];
+  const api = loadApi({
+    now: T,
+    sheets: { Pracownicy: [HEADER, [1, 'Jan', 'Kowalski', '', 'DH', '1111', 26, 4, ''], [2, 'Ewa', 'Admin', '', 'K', '2222', 20, 0, 'admin']] },
+    gsFns: {
+      godzinyMiedzy: (a, b) => { const p = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }; return (p(b) - p(a)) / 60; },
+      sprawdzDuplikat: (id, data) => data === '2026-10-02',
+      zapiszGodziny: d => { rec.push(d); return { ok: true, przepracowane: '8.00', nadgodziny: '0.00' }; },
+    },
+  });
+  const call = args => api.handle({ action: 'adminDodajGodziny', token: api.call('apiMakeToken_', 2, T), args });
+  assert.equal(call({ pracownikId: '1', data: '2026-10-05', godzOd: '08:00', godzDo: '16:00', uwagi: 'uzup.' }).ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(rec[0])), { pracownikId: 1, data: '2026-10-05', godzOd: '08:00', godzDo: '16:00', projekt: '', uwagi: 'uzup.' });
+  assert.equal(call({ pracownikId: '1', data: '2026-10-02', godzOd: '08:00', godzDo: '16:00' }).code, 'REJECTED');
+  assert.equal(call({ pracownikId: '9', data: '2026-10-05', godzOd: '08:00', godzDo: '16:00' }).code, 'REJECTED');
+  assert.equal(api.handle({ action: 'adminDodajGodziny', token: api.call('apiMakeToken_', 1, T), args: { pracownikId: '1', data: '2026-10-05', godzOd: '08:00', godzDo: '16:00' } }).code, 'FORBIDDEN');
+});

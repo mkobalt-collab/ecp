@@ -61,7 +61,64 @@ test('soboty do odbioru: bez wskazanych w zatwierdzonych i oczekujących wnioska
 test('dane dla księgowości: Pn–Pt i sobota osobno, odebrana sobota nie wliczona', () => {
   const api = setup();
   const k = api.call('apiDaneKsiegowosc_', 2026, 11);
-  assert.deepEqual(k.nadgodziny, [{ pracownik: 'Jan Kowalski', stanowisko: 'DH', pnpt: 1.5, sobota: 9 }]);
-  assert.deepEqual(k.odebrane, [{ pracownik: 'Jan Kowalski', data: '2026-11-07', godziny: 6 }]);
+  const n = k.nadgodziny[0];
+  assert.deepEqual([n.pracownik, n.pnpt, n.sobota, n.odebrane, n.doWyplaty], ['Jan Kowalski', 1.5, 9, 0, 10.5]);
+  assert.deepEqual(n.dni.map(x => [x.data, x.nadgodziny]), [['2026-11-14', 5], ['2026-11-21', 4], ['2026-11-02', 1.5]]);
+  assert.deepEqual(k.odebrane, [{ pracownik: 'Jan Kowalski', data: '2026-11-07', godziny: 6, odjeto: 6 }]);
   assert.deepEqual(k.urlopy.map(u => u.wpisy.map(w => w.typ)), [['Odebranie dnia wolnego', 'Urlop wypoczynkowy']]);
+});
+
+// --- sobota 9 h odebrana: odejmujemy normę 8 h, 1 h zostaje; odbiór nadgodzin w godzinach (÷1,5) ---
+function setup2(extraWyj = []) {
+  return loadApi({
+    now: T,
+    sheets: {
+      Pracownicy: [HEADER, [1, 'Jan', 'Kowalski', '', 'DH', '1111', 26, 0, ''], [2, 'Ewa', 'Admin', '', 'K', '2222', 20, 0, 'admin']],
+      Godziny: [['ts', 'ID', 'P', 'Data', 'Od', 'Do', 'Przepr', 'Nadg', 'Proj', 'Uw'], G(1, d(2026, 11, 7), 9), G(1, d(2026, 11, 2), 10)],
+      Urlopy: [['ts', 'ID', 'P', 'Typ', 'Od', 'Do', 'Dni', 'Uwagi', 'Status', 'ID wniosku', 'Kto', 'Kiedy'],
+        U(1, 'Odebranie dnia wolnego', d(2026, 11, 20), d(2026, 11, 20), 1, 'Zatwierdzone', 'Za sobotę 07.11.2026', 'a1')],
+      'Wyjścia': [['ts', 'ID', 'P', 'Rodzaj', 'Data', 'Od', 'Do', 'Godz', 'Uwagi', 'Status'],
+        [0, 1, 'Jan', 'Odbiór nadgodzin', d(2026, 11, 24), '13:00', '16:00', 3, '', 'Zatwierdzone'],
+        [0, 1, 'Jan', 'Odbiór nadgodzin', d(2026, 11, 25), '15:00', '16:00', 1, '', 'Oczekuje'],
+        [0, 1, 'Jan', 'Wyjście prywatne', d(2026, 11, 26), '14:00', '16:00', 2, '', 'Zatwierdzone'], ...extraWyj],
+      API_Log: [['clientId', 'czas', 'pracownikId', 'akcja', 'wynik']],
+    },
+    gsFns: {
+      getSaldoWyjsc: () => ({ doOdrobienia: 5, wyjsciaH: 5, odpracowaneH: 0, oczekujeWyj: 1, oczekujeOdpr: 0, lista: [] }),
+      getWyjsciaAdmin: () => ({ lista: [], salda: [{ pracownikId: '1', pracownik: 'Jan', wyjsciaH: 5, odpracowaneH: 0, doOdrobienia: 5 }] }),
+      getTypyWyjsc: () => ['Wyjście prywatne', 'Odpracowanie'],
+      getTypyNieobecnosci: () => ['Urlop wypoczynkowy'],
+      godzinyMiedzy: (a, b) => { const p = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }; return (p(b) - p(a)) / 60; },
+    },
+  });
+}
+
+test('sobota 9 h odebrana dniem wolnym: 1 h zostaje; odbiór 3 h wolnego = 2 h nadgodzin', () => {
+  const api = setup2();
+  const n = api.call('apiDaneKsiegowosc_', 2026, 11).nadgodziny[0];
+  assert.deepEqual([n.pnpt, n.sobota, n.odbiorGodzin, n.odebrane, n.doWyplaty], [2, 1, 3, 2, 1]);
+});
+
+test('odbiór nie zjada więcej niż nadgodziny miesiąca', () => {
+  const api = setup2([[0, 1, 'Jan', 'Odbiór nadgodzin', d(2026, 11, 27), '08:00', '16:00', 8, '', 'Zatwierdzone']]);
+  const n = api.call('apiDaneKsiegowosc_', 2026, 11).nadgodziny[0];
+  assert.deepEqual([n.odbiorGodzin, n.odebrane, n.doWyplaty], [11, 3, 0]);
+});
+
+test('saldo wyjść bez odbioru nadgodzin (pracownik i admin)', () => {
+  const api = setup2();
+  const s = api.handle({ action: 'getSaldoWyjsc', token: tok(api, 1), args: {} }).data;
+  assert.deepEqual([s.wyjsciaH, s.doOdrobienia, s.oczekujeWyj, s.odbiorNadgodzinH], [2, 2, 0, 3]);
+  const a = api.handle({ action: 'getWyjsciaAdmin', token: tok(api, 2), args: { rok: 2026, miesiac: 11 } }).data;
+  assert.deepEqual([a.salda[0].wyjsciaH, a.salda[0].doOdrobienia], [2, 2]);
+  const init = api.handle({ action: 'init', token: tok(api, 1), args: {} }).data;
+  assert.deepEqual(init.typyWyjsc, ['Wyjście prywatne', 'Odpracowanie', 'Odbiór nadgodzin']);
+});
+
+test('zapis odbioru nadgodzin przez kolejkę', () => {
+  const api = setup2();
+  const r = api.handle({ action: 'zapiszWyjscie', token: tok(api, 1), clientId: 'c1', args: { rodzaj: 'Odbiór nadgodzin', data: '2026-11-30', godzOd: '13:00', godzDo: '16:00', uwagi: 'x' } });
+  assert.equal(r.ok, true);
+  const row = api.sheets['Wyjścia']._rows.at(-1);
+  assert.deepEqual([row[1], row[2], row[3], row[5], row[6], row[7], row[8], row[9]], [1, 'Jan Kowalski', 'Odbiór nadgodzin', '13:00', '16:00', 3, 'x', 'Oczekuje']);
 });

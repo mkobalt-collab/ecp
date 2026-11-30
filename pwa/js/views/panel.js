@@ -1,4 +1,4 @@
-import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem } from '../ui.js';
+import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, field, dniOpis, plural, confirmOvernight, TYP_ODBIOR, odbiorPicker, odbiorZUwag, uwagiBezOdbioru, uwagiZOdbiorem, RODZAJ_ODBIOR, wyjscieWyglad } from '../ui.js';
 import { offerPdf } from '../pdf.js';
 import { NetworkError } from '../api.js';
 
@@ -113,7 +113,7 @@ function wyjscia(ctx, alive, getMonth, onChanged) {
         () => ui.edit(null), lockProps(locked), ui.st));
     return [
       card(lista.length ? lista.map(r => ui.editing === r.wiersz ? editRow(r) : el('div', { class: 'row' },
-        el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${r.rodzaj === 'Odpracowanie' ? '↩️ odpracowanie' : '🚪 wyjście'}`,
+        el('span', { class: 'grow' }, el('b', null, r.pracownik), ` · ${wyjscieWyglad(r.rodzaj).ikona} ${wyjscieWyglad(r.rodzaj).nazwa}`,
           el('div', { class: 'sub' }, `${fmtDate(r.data)} · ${r.od}–${r.do} · ${fmtH(r.godziny)}${r.uwagi ? ' · ' + r.uwagi : ''}`)),
         statusBadge(r.status),
         el('span', { class: 'edit' },
@@ -198,6 +198,29 @@ function wyjscieForm(x, save, cancel, props, st = nowyStan()) {
   return el('div', { class: 'edit' }, rodzaj, od, doo, uw, zapiszBtn(ok, props), sbtn('Anuluj', cancel), bladZapisu(st));
 }
 
+// Nadgodziny wszystkich pracowników w oglądanym miesiącu (jak w raporcie dla księgowości): Pn–Pt, soboty,
+// odbiór (sobota dniem wolnym −8 h, odbiór w godzinach ÷ 1,5) i do wypłaty; rozwijana lista dni.
+function nadgodzinyMiesiaca(ctx, alive, getMonth) {
+  return section(ctx, alive, { title: 'Nadgodziny w miesiącu', action: 'getNadgodzinyMiesiac', args: getMonth, render: d => {
+    const lista = d.nadgodziny || [];
+    if (!lista.length) return card(note('Brak nadgodzin w tym miesiącu.'));
+    const suma = k => lista.reduce((t, x) => t + (x[k] || 0), 0);
+    const sob = (d.odebrane || []);
+    return card(
+      lista.map(x => el('details', { class: 'nadg' },
+        el('summary', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, x.pracownik),
+          el('div', { class: 'sub' }, `Pn–Pt ${fmtH(x.pnpt)} · sob. ${fmtH(x.sobota)}` + (x.odebrane > 0.001 ? ` · odebrane −${fmtH(x.odebrane)}` : ''))),
+          el('b', null, fmtH(x.doWyplaty))),
+        (x.dni || []).map(n => el('div', { class: 'row sub' }, el('span', { class: 'grow' }, `${fmtDate(n.data)}${n.sobota ? ' · sobota' : ''} · przepracowane ${fmtH(n.godziny)}`), `+${fmtH(n.nadgodziny)}`)),
+        sob.filter(s => s.pracownik === x.pracownik).map(s => el('div', { class: 'row sub' },
+          el('span', { class: 'grow' }, `${fmtDate(s.data)} · sobota odebrana dniem wolnym`), `−${fmtH(s.odjeto)} z ${fmtH(s.godziny)}`)),
+        x.odbiorGodzin > 0.001 ? el('div', { class: 'row sub' }, el('span', { class: 'grow' }, `odbiór nadgodzin: ${fmtH(x.odbiorGodzin)} wolnego (÷ 1,5)`), `−${fmtH(x.odebrane)}`) : null)),
+      el('div', { class: 'row', style: 'border:0' }, el('span', { class: 'grow' }, el('b', null, 'Razem do wypłaty'),
+        el('div', { class: 'sub' }, `Pn–Pt ${fmtH(suma('pnpt'))} · sob. ${fmtH(suma('sobota'))}` + (suma('odebrane') > 0.001 ? ` · odebrane −${fmtH(suma('odebrane'))}` : ''))),
+        el('b', null, fmtH(suma('doWyplaty')))));
+  } });
+}
+
 // Nadgodziny z wpisów historii: suma za miesiąc (osobno soboty) i lista dni z nadgodzinami.
 function nadgodzinyCard(godziny) {
   const dni = godziny.filter(x => (parseFloat(x.nadg) || 0) > 0.001);
@@ -222,16 +245,16 @@ function wyjsciaCard(d, pracownikId, { edit = () => null, tools = () => null } =
   const lista = (d.lista || []).filter(x => String(x.pracownikId) === String(pracownikId))
     .sort((a, b) => a.data.localeCompare(b.data));
   const saldo = (d.salda || []).find(s => String(s.pracownikId) === String(pracownikId));
-  const odpr = x => x.rodzaj === 'Odpracowanie';
   return card(label,
     saldo ? el('div', { class: 'row' }, el('span', { class: 'grow' }, 'Saldo w roku (zatwierdzone): ',
       el('b', null, saldo.doOdrobienia > 0.001 ? `${fmtH(saldo.doOdrobienia)} do odrobienia` : saldo.doOdrobienia < -0.001 ? `${fmtH(-saldo.doOdrobienia)} nadwyżki` : 'rozliczone'),
-      el('div', { class: 'sub' }, `wyjścia ${fmtH(saldo.wyjsciaH)} · odpracowane ${fmtH(saldo.odpracowaneH)}`))) : null,
-    lista.length ? lista.map(x => edit(x) || el('div', { class: 'row' },
-      el('span', { class: 'grow' }, `${odpr(x) ? '🔄' : '🚪'} ${fmtDate(x.data)} · ${x.od}–${x.do} · `,
-        el('b', { style: `color:var(${odpr(x) ? '--green' : '--red'})` }, (odpr(x) ? '+' : '−') + fmtH(x.godziny)),
+      el('div', { class: 'sub' }, `wyjścia ${fmtH(saldo.wyjsciaH)} · odpracowane ${fmtH(saldo.odpracowaneH)}` +
+        (saldo.odbiorNadgodzinH > 0.001 ? ` · odbiór nadgodzin ${fmtH(saldo.odbiorNadgodzinH)} wolnego` : '')))) : null,
+    lista.length ? lista.map(x => { const v = wyjscieWyglad(x.rodzaj); return edit(x) || el('div', { class: 'row' },
+      el('span', { class: 'grow' }, `${v.ikona} ${fmtDate(x.data)} · ${x.od}–${x.do} · `,
+        el('b', { style: `color:var(${v.kolor})` }, v.znak + fmtH(x.godziny)),
         el('div', { class: 'sub' }, x.rodzaj + (x.uwagi ? ' · ' + x.uwagi : ''))),
-      statusBadge(x.status), tools(x))) : note('Brak wyjść i odpracowań w tym miesiącu.'));
+      statusBadge(x.status), tools(x)); }) : note('Brak wyjść i odpracowań w tym miesiącu.'));
 }
 
 // Zestawienie wszystkich urlopów pracownika za wybrany okres (domyślnie rok oglądanego miesiąca) + PDF.
@@ -284,7 +307,7 @@ const dataInput = v => el('input', { class: 'field', type: 'date', value: ddmm2i
 const uwagiInput = v => el('input', { class: 'field', type: 'text', value: v || '', placeholder: 'uwagi', style: 'flex-basis:100%' });
 const wybor = (opcje, v) => el('select', { class: 'field' }, [...new Set([...opcje, v].filter(Boolean))].map(o => el('option', { value: o, selected: o === v }, o)));
 const zlyCzas = (od, doo) => !od || !doo ? 'Uzupełnij godziny.' : od === doo ? 'Godzina „do” musi być inna niż „od”.' : null;
-const TYPY_WYJ = ['Wyjście prywatne', 'Odpracowanie'];
+const TYPY_WYJ = ['Wyjście prywatne', 'Odpracowanie', RODZAJ_ODBIOR];
 
 // Historia pracownika z edycją wpisów (godziny, urlopy, wyjścia). onChanged — odświeżenie pozostałych sekcji panelu.
 function historia(ctx, alive, getMonth, onChanged) {
@@ -348,6 +371,26 @@ function historia(ctx, alive, getMonth, onChanged) {
         sbtn('🗑 Usuń', () => act('adminUsunUrlop', { idWniosku: x.id }, { confirmMsg: `Usunąć: ${x.typUrlopu}, ${x.dataOd} – ${x.dataDo}?`, okMsg: 'Usunięto.' }), lp(), true)) : null);
   }
 
+  // Admin uzupełnia brakujący dzień pracy pracownika (jeden wpis na dzień, jak w aplikacji pracownika).
+  function dodajDzien() {
+    if (editing !== 'nowy') return el('div', { class: 'row', style: 'border:0;padding-bottom:0' }, sbtn('➕ Dodaj dzień pracy', () => startEdit('nowy'), lp()));
+    const m = getMonth(), dzis = new Date();
+    const domyslna = dzis.getFullYear() === m.rok && dzis.getMonth() + 1 === m.miesiac
+      ? `${m.rok}-${String(m.miesiac).padStart(2, '0')}-${String(dzis.getDate()).padStart(2, '0')}` : `${m.rok}-${String(m.miesiac).padStart(2, '0')}-01`;
+    const data = el('input', { class: 'field', type: 'date', value: domyslna }), od = czasInput('08:00'), doo = czasInput('16:00'), uw = uwagiInput('');
+    zDraftem(est, { data, od, doo, uw });
+    const save = () => {
+      if (!data.value) { toast('Podaj datę.', 'err'); return; }
+      const bad = zlyCzas(od.value, doo.value);
+      if (bad) { toast(bad, 'err'); return; }
+      if (!confirmOvernight(od.value, doo.value)) return;
+      act('adminDodajGodziny', { data: data.value, godzOd: od.value, godzDo: doo.value, uwagi: uw.value.trim() },
+        { okMsg: d => `Dodano — ${fmtH(+d.przepracowane)}` + (+d.nadgodziny > 0.001 ? `, nadgodziny ${fmtH(+d.nadgodziny)}` : '') });
+    };
+    return el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, 'Nowy dzień pracy')),
+      el('div', { class: 'edit' }, data, od, doo, uw, zapiszBtn(save, lp()), sbtn('Anuluj', stopEdit), bladZapisu(est)));
+  }
+
   const wyjKey = x => ({ wiersz: x.wiersz, data: x.data });
   const wyjEdit = x => editing !== 'w' + x.wiersz ? null
     : el('div', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, fmtDate(x.data)), ' ', statusBadge(x.status)),
@@ -363,7 +406,7 @@ function historia(ctx, alive, getMonth, onChanged) {
     if (!data) return;
     const g = data.h.godziny || [], u = data.h.urlopy || [];
     fill(body,
-      card(el('div', { class: 'flabel' }, 'Godziny'), g.length ? g.map(godzRow) : note('Brak godzin w tym miesiącu.')),
+      card(el('div', { class: 'flabel' }, 'Godziny'), g.length ? g.map(godzRow) : note('Brak godzin w tym miesiącu.'), dodajDzien()),
       nadgodzinyCard(g),
       card(el('div', { class: 'flabel' }, 'Urlopy i nieobecności'), u.length ? u.map(urlopRow) : note('Brak nieobecności w tym miesiącu.')),
       wyjsciaCard(data.wyj, data.id, { edit: wyjEdit, tools: wyjTools }));
@@ -404,17 +447,18 @@ function buildPanel(ctx, alive) {
   let month = { rok: t.getFullYear(), miesiac: t.getMonth() + 1 };
   const getMonth = () => ({ ...month });
   // zmiana w jednej sekcji odświeża pozostałe (te same wpisy są widoczne w kilku miejscach)
-  let w, wy, n, h;
+  let w, wy, n, h, ng;
   w = wnioski(ctx, alive);
-  wy = wyjscia(ctx, alive, getMonth, () => h.load());
-  n = nieobecnosci(ctx, alive, getMonth, () => { w.load(); h.load(); });
-  h = historia(ctx, alive, getMonth, () => { w.load(); wy.load(); n.load(); });
-  const picker = monthPicker({ ...month, onChange: v => { month = v; wy.load(); n.load(); h.load(); } });
+  wy = wyjscia(ctx, alive, getMonth, () => { h.load(); ng.load(); });
+  n = nieobecnosci(ctx, alive, getMonth, () => { w.load(); h.load(); ng.load(); });
+  ng = nadgodzinyMiesiaca(ctx, alive, getMonth);
+  h = historia(ctx, alive, getMonth, () => { w.load(); wy.load(); n.load(); ng.load(); });
+  const picker = monthPicker({ ...month, onChange: v => { month = v; wy.load(); n.load(); ng.load(); h.load(); } });
   const raporty = el('div', { class: 'sect' }, el('h3', null, 'Raporty PDF'),
     el('div', { class: 'card' }, el('div', { class: 'row', style: 'border:0' }, RAPORTY.map(([label, action]) => pdfButton(ctx, label, action, getMonth)))));
-  [w, wy, n, h].forEach(s => s.load());
+  [w, wy, n, ng, h].forEach(s => s.load());
   return el('div', { class: 'view' }, el('h2', null, 'Panel administratora'), w.node,
-    el('div', { class: 'sect' }, el('h3', null, 'Miesiąc'), picker), wy.node, n.node, raporty, h.node);
+    el('div', { class: 'sect' }, el('h3', null, 'Miesiąc'), picker), ng.node, wy.node, n.node, raporty, h.node);
 }
 
 export function mount(container, ctx) {

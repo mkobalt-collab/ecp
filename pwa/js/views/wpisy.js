@@ -1,4 +1,4 @@
-import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, loadWpisy, p2, confirmOvernight, plural, dniWMiesiacu, dniOpis, MIESIAC_MIEJSC } from '../ui.js';
+import { el, fill, toast, fmtDate, fmtH, monthPicker, statusBadge, loadWpisy, p2, confirmOvernight, plural, dniWMiesiacu, dniOpis, MIESIAC_MIEJSC, wyjscieWyglad } from '../ui.js';
 import { offerPdf } from '../pdf.js';
 import { NetworkError } from '../api.js';
 
@@ -116,9 +116,9 @@ export function mount(container, ctx, prefill) {
         el('span', { class: 'grow' }, x.typ, el('div', { class: 'sub' }, `${fmtDate(x.dataOd)} – ${fmtDate(x.dataDo)}`, el('br'), dniOpis(x, month.miesiac) + (x.uwagi ? ' · ' + x.uwagi : ''))), statusBadge(x.status),
         x.status === 'Oczekuje' ? sbtn('🗑', () => remove('usunNieobecnosc', x.wiersz), { danger: true }, { 'aria-label': 'Usuń', ...netProps() }) : null)), 'Brak nieobecności w tym miesiącu.'),
       sect('Wyjścia i odpracowania', w.map(x => {
-        const plus = x.rodzaj === 'Odpracowanie';
+        const v = wyjscieWyglad(x.rodzaj);
         return el('div', { class: 'row' },
-          el('span', { class: 'grow' }, `${fmtDate(x.data)} · ${x.od}–${x.do} `, el('b', { style: `color:var(${plus ? '--green' : '--red'})` }, (plus ? '+' : '−') + fmtH(x.godziny)), x.uwagi ? el('div', { class: 'sub' }, x.uwagi) : null), statusBadge(x.status),
+          el('span', { class: 'grow' }, `${v.ikona} ${fmtDate(x.data)} · ${x.od}–${x.do} `, el('b', { style: `color:var(${v.kolor})` }, v.znak + fmtH(x.godziny)), x.uwagi ? el('div', { class: 'sub' }, x.uwagi) : null), statusBadge(x.status),
           x.status === 'Oczekuje' ? sbtn('🗑', () => remove('usunWyjscie', x.wiersz), { danger: true }, { 'aria-label': 'Usuń', ...netProps() }) : null);
       }), 'Brak wyjść w tym miesiącu.'));
   }

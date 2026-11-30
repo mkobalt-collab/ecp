@@ -358,6 +358,19 @@ function apiAdminKorygujGodziny_(a) {
   });
 }
 
+// Admin uzupełnia dzień pracy pracownika (jak FORM: jeden wpis na dzień; liczy GS zapiszGodziny).
+function apiAdminDodajGodziny_(a) {
+  const c = apiCzasy_(a);
+  if (c.ok === false) return c;
+  const iso = apiIsoDnia_(a.data);
+  if (!iso) return { ok: false, error: 'Podaj datę.' };
+  const u = apiGetUser_(a.pracownikId);
+  if (!u) return { ok: false, error: 'Nie znaleziono pracownika.' };
+  if (sprawdzDuplikat(u.id, iso)) return { ok: false, error: 'Pracownik ma już wpis na ten dzień — popraw istniejący.' };
+  // u.id — ID tak jak w arkuszu Pracownicy (liczba/tekst), jak przy zapisie z aplikacji pracownika
+  return zapiszGodziny({ pracownikId: u.id, data: iso, godzOd: a.godzOd, godzDo: a.godzDo, projekt: '', uwagi: String(a.uwagi || '') });
+}
+
 function apiAdminUsunGodziny_(a) {
   return apiWithLock_(function () {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Godziny');
@@ -372,7 +385,7 @@ function apiAdminUsunGodziny_(a) {
 function apiAdminEdytujWyjscie_(a) {
   const c = apiCzasy_(a);
   if (c.ok === false) return c;
-  const rodzaj = a.rodzaj === 'Odpracowanie' ? 'Odpracowanie' : 'Wyjście prywatne';
+  const rodzaj = a.rodzaj === 'Odpracowanie' || a.rodzaj === API_RODZAJ_ODBIOR_ ? a.rodzaj : 'Wyjście prywatne';
   return apiWithLock_(function () {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
     const w = apiWierszWpisu_(sheet, a.wiersz, a.pracownikId, 5, a.data);
@@ -531,6 +544,53 @@ function apiSobotyDoOdbioru_(pracownikId, pominId) {
   return { lista: lista, swieta: swieta };
 }
 
+// ---------- odbiór nadgodzin w godzinach (Wyjścia, rodzaj „Odbiór nadgodzin”) ----------
+// 1 h nadgodzin = 1,5 h wolnego. Zatwierdzony odbiór zmniejsza nadgodziny do wypłaty w miesiącu odbioru
+// (o godziny wolnego ÷ 1,5, najwyżej do zera). Nie liczy się do salda „do odrobienia” wyjść.
+
+const API_RODZAJ_ODBIOR_ = 'Odbiór nadgodzin';
+const API_ODBIOR_MNOZNIK_ = 1.5;
+
+// GS zapiszWyjscie zna tylko „Wyjście prywatne” i „Odpracowanie” — odbiór zapisujemy sami, w tym samym układzie.
+function apiZapiszOdbior_(d) {
+  const c = apiCzasy_(d);
+  if (c.ok === false) return c;
+  if (!apiIsoDnia_(d.data)) return { ok: false, error: 'Podaj datę.' };
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
+  if (!sheet) return { ok: false, error: 'Brak arkusza Wyjścia.' };
+  const u = apiGetUser_(d.pracownikId);
+  sheet.appendRow([new Date(), d.pracownikId, u ? (String(u.imie || '') + ' ' + String(u.nazwisko || '')).trim() : d.pracownikId,
+    API_RODZAJ_ODBIOR_, new Date(d.data), d.godzOd, d.godzDo, c.h, d.uwagi || '', 'Oczekuje']);
+  return { ok: true, rodzaj: API_RODZAJ_ODBIOR_, godziny: c.h.toFixed(2), wiersz: sheet.getLastRow() };
+}
+
+// Godziny odbioru: { pracownikId: { zatw, oczek } } z roku (i opcjonalnie miesiąca 'yyyy-MM').
+function apiOdbioryGodzin_(rok, ym) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Wyjścia');
+  const out = {};
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  sheet.getDataRange().getValues().slice(1).forEach(function (r) {
+    if (String(r[3]).trim() !== API_RODZAJ_ODBIOR_) return;
+    const iso = apiIsoDnia_(r[4]);
+    if (!iso || iso.slice(0, 4) !== String(rok) || (ym && iso.slice(0, 7) !== ym)) return;
+    const id = String(r[1]).trim(), h = parseFloat(r[7]) || 0, st = String(r[9] || '').trim();
+    const o = out[id] = out[id] || { zatw: 0, oczek: 0 };
+    if (st === 'Zatwierdzone') o.zatw += h; else if (st === 'Oczekuje' || !st) o.oczek += h;
+  });
+  return out;
+}
+
+// GS liczy w saldzie wyjść wszystko poza „Odpracowaniem” jako wyjście do odrobienia — odbiór nadgodzin odejmujemy.
+function apiSaldoBezOdbioru_(s, o) {
+  if (!s || !o) return s;
+  const r2 = function (x) { return parseFloat(x.toFixed(2)); };
+  if (s.wyjsciaH !== undefined) s.wyjsciaH = r2(Math.max(0, s.wyjsciaH - o.zatw));
+  if (s.doOdrobienia !== undefined) s.doOdrobienia = r2(s.doOdrobienia - o.zatw);
+  if (s.oczekujeWyj !== undefined) s.oczekujeWyj = r2(Math.max(0, s.oczekujeWyj - o.oczek));
+  s.odbiorNadgodzinH = r2(o.zatw);
+  return s;
+}
+
 // ---------- raport dla księgowości (nadgodziny osobno Pn–Pt i sobota) ----------
 // Zastępuje w API generujRaportKsiegowosc z GS (stary panel dalej używa GS). Reguła nadgodzin jak w GS
 // (nadgodzinyDnia): sobota — wszystkie godziny, pozostałe dni — ponad normę dzienną.
@@ -551,13 +611,17 @@ function apiDaneKsiegowosc_(rok, miesiac) {
       const iso = apiIsoDnia_(r[3]);
       if (!iso || iso.slice(0, 7) !== ym) return;
       const id = String(r[1]).trim(), h = parseFloat(r[6]) || 0;
-      if (!g[id]) g[id] = { pnpt: 0, sob: 0 };
-      if (apiJestSobota_(iso)) {
-        if (odebrane[id + '|' + iso]) pominiete.push({ id: id, data: iso, godziny: h });
-        else g[id].sob += h;
-      } else {
-        g[id].pnpt += Math.max(0, h - norma);
+      if (!g[id]) g[id] = { pnpt: 0, sob: 0, dni: [] };
+      const sob = apiJestSobota_(iso);
+      let nadg = sob ? h : Math.max(0, h - norma);
+      // sobota odebrana dniem wolnym: dzień wolny = norma dzienna, nadwyżka zostaje w nadgodzinach
+      if (sob && odebrane[id + '|' + iso]) {
+        const odj = Math.min(h, norma);
+        pominiete.push({ id: id, data: iso, godziny: h, odjeto: odj });
+        nadg = h - odj;
       }
+      if (sob) g[id].sob += nadg; else g[id].pnpt += nadg;
+      if (nadg > 0.001) g[id].dni.push({ data: iso, godziny: h, nadgodziny: nadg, sobota: sob });
     });
   }
 
@@ -573,14 +637,21 @@ function apiDaneKsiegowosc_(rok, miesiac) {
     });
   }
 
+  const odb = apiOdbioryGodzin_(String(rok), ym);
   const zaokr = function (x) { return Math.round(x * 100) / 100; };
   const nazwa = function (p) { return (p.imie + ' ' + p.nazwisko).trim(); };
   const byId = {};
   pracownicy.forEach(function (p) { byId[p.id] = p; });
   return {
-    nadgodziny: pracownicy.filter(function (p) { return g[p.id] && g[p.id].pnpt + g[p.id].sob > 0.001; })
-      .map(function (p) { return { pracownik: nazwa(p), stanowisko: p.stanowisko, pnpt: zaokr(g[p.id].pnpt), sobota: zaokr(g[p.id].sob) }; }),
-    odebrane: pominiete.map(function (x) { return { pracownik: byId[x.id] ? nazwa(byId[x.id]) : x.id, data: x.data, godziny: x.godziny }; }),
+    nadgodziny: pracownicy.filter(function (p) { return (g[p.id] && g[p.id].pnpt + g[p.id].sob > 0.001) || (odb[p.id] && odb[p.id].zatw > 0); })
+      .map(function (p) {
+        const x = g[p.id] || { pnpt: 0, sob: 0, dni: [] };
+        const razem = x.pnpt + x.sob, wolne = odb[p.id] ? odb[p.id].zatw : 0;
+        const odebrane = Math.min(razem, wolne / API_ODBIOR_MNOZNIK_);
+        return { id: p.id, pracownik: nazwa(p), stanowisko: p.stanowisko, pnpt: zaokr(x.pnpt), sobota: zaokr(x.sob),
+          odbiorGodzin: zaokr(wolne), odebrane: zaokr(odebrane), doWyplaty: zaokr(razem - odebrane), dni: x.dni };
+      }),
+    odebrane: pominiete.map(function (x) { return { pracownik: byId[x.id] ? nazwa(byId[x.id]) : x.id, data: x.data, godziny: x.godziny, odjeto: x.odjeto }; }),
     urlopy: pracownicy.filter(function (p) { return u[p.id]; })
       .map(function (p) { return { pracownik: nazwa(p), stanowisko: p.stanowisko, wpisy: u[p.id] }; }),
   };
@@ -626,18 +697,23 @@ function apiRaportKsiegowosc_(rok, miesiac) {
   if (d.nadgodziny.length) {
     body.appendParagraph('NADGODZINY').setAttributes({ [A.FONT_SIZE]: 12, [A.BOLD]: true, [A.FOREGROUND_COLOR]: '#e67e22' });
     body.appendParagraph('');
-    const w = [['Lp.', 'Imie i nazwisko', 'Stanowisko', 'Pn-Pt', 'Sobota', 'Razem']];
-    let sp = 0, ss = 0;
+    const w = [['Lp.', 'Imie i nazwisko', 'Stanowisko', 'Pn-Pt', 'Sobota', 'Odebrane', 'Do wyplaty']];
+    let sp = 0, ss = 0, so = 0, sw = 0;
     d.nadgodziny.forEach(function (x, i) {
-      sp += x.pnpt; ss += x.sobota;
-      w.push([String(i + 1), x.pracownik, x.stanowisko, h(x.pnpt), h(x.sobota), h(x.pnpt + x.sobota)]);
+      sp += x.pnpt; ss += x.sobota; so += x.odebrane; sw += x.doWyplaty;
+      w.push([String(i + 1), x.pracownik, x.stanowisko, h(x.pnpt), h(x.sobota), x.odebrane ? '-' + h(x.odebrane) : '', h(x.doWyplaty)]);
     });
-    w.push(['', 'SUMA', '', h(sp), h(ss), h(sp + ss)]);
+    w.push(['', 'SUMA', '', h(sp), h(ss), so ? '-' + h(so) : '', h(sw)]);
     tabela(w, '#e67e22', '#fff3e0', '#fde8cc');
     body.appendParagraph('Pn-Pt: godziny ponad ' + (typeof NORMA_DZIENNA === 'number' ? NORMA_DZIENNA : 8) + 'h dziennie. Sobota: wszystkie przepracowane godziny.')
       .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#6c757d' });
     if (d.odebrane.length) {
-      body.appendParagraph('Nie wliczono sobot odebranych dniem wolnym: ' + d.odebrane.map(function (x) { return x.pracownik + ' ' + pl(x.data) + ' (' + h(x.godziny) + ')'; }).join(', ') + '.')
+      body.appendParagraph('Soboty odebrane dniem wolnym (odjeto dzien pracy): ' + d.odebrane.map(function (x) { return x.pracownik + ' ' + pl(x.data) + ' (odjeto ' + h(x.odjeto) + ' z ' + h(x.godziny) + ')'; }).join(', ') + '.')
+        .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#6c757d' });
+    }
+    if (d.nadgodziny.some(function (x) { return x.odbiorGodzin > 0; })) {
+      body.appendParagraph('Odebrane: odbior nadgodzin w godzinach (1h nadgodzin = 1,5h wolnego): ' + d.nadgodziny.filter(function (x) { return x.odbiorGodzin > 0; })
+        .map(function (x) { return x.pracownik + ' ' + h(x.odbiorGodzin) + ' wolnego = ' + h(x.odebrane); }).join(', ') + '.')
         .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#6c757d' });
     }
     body.appendParagraph('');
@@ -689,7 +765,7 @@ const API_ACTIONS_ = {
     role: 'user',
     queued: false,
     run: function (user, args) {
-      return { user: user, typyNieobecnosci: getTypyNieobecnosci(), typyWyjsc: getTypyWyjsc() };
+      return { user: user, typyNieobecnosci: getTypyNieobecnosci(), typyWyjsc: getTypyWyjsc().concat([API_RODZAJ_ODBIOR_]) };
     },
   },
   zapiszGodziny: apiQueuedAct_(function (d) {
@@ -698,13 +774,15 @@ const API_ACTIONS_ = {
     return zapiszGodziny(d);
   }),
   zapiszUrlop: apiQueuedAct_(function (d) { return zapiszUrlop(d); }),
-  zapiszWyjscie: apiQueuedAct_(function (d) { return zapiszWyjscie(d); }),
+  zapiszWyjscie: apiQueuedAct_(function (d) { return d.rodzaj === API_RODZAJ_ODBIOR_ ? apiZapiszOdbior_(d) : zapiszWyjscie(d); }),
   getMojeWpisy: apiUserAct_(function (id, a) {
     const w = getMojeWpisy(id, a.rok, a.miesiac);
     if (w && w.ok !== false) apiDodajDniWMiesiacu_(w.nieobecnosci, w.rok, w.miesiac);
     return w;
   }),
-  getSaldoWyjsc: apiUserAct_(function (id, a) { return getSaldoWyjsc(id); }),
+  getSaldoWyjsc: apiUserAct_(function (id, a) {
+    return apiSaldoBezOdbioru_(getSaldoWyjsc(id), apiOdbioryGodzin_(String(new Date().getFullYear()))[String(id).trim()]);
+  }),
   getSobotyDoOdbioru: apiUserAct_(function (id, a) { return apiSobotyDoOdbioru_(id, null); }),
   getUrlopySummary: apiUserAct_(function (id, a) { return getUrlopySummary(id); }),
   getBrakujaceDni: apiUserAct_(function (id, a) { return getBrakujaceDni(id); }),
@@ -725,7 +803,16 @@ const API_ACTIONS_ = {
     return res;
   }),
   pdfWniosku: apiAdminAct_(function (a) { return generujPdfZPanelu(a.idWniosku); }),
-  getWyjsciaAdmin: apiAdminAct_(function (a) { return getWyjsciaAdmin(a.rok, a.miesiac); }),
+  getWyjsciaAdmin: apiAdminAct_(function (a) {
+    const w = getWyjsciaAdmin(a.rok, a.miesiac);
+    if (w && Array.isArray(w.salda)) {
+      const odb = apiOdbioryGodzin_(String(a.rok));
+      w.salda.forEach(function (s) { apiSaldoBezOdbioru_(s, odb[String(s.pracownikId).trim()]); });
+    }
+    return w;
+  }),
+  getNadgodzinyMiesiac: apiAdminAct_(function (a) { return apiDaneKsiegowosc_(a.rok, a.miesiac); }),
+  adminDodajGodziny: apiAdminAct_(function (a) { return apiAdminDodajGodziny_(a); }),
   zmienStatusWyjscia: apiAdminAct_(function (a) { return zmienStatusWyjscia(a.wiersz, a.status); }),
   adminUsunWyjscie: apiAdminAct_(function (a) { return adminUsunWyjscie(a.wiersz); }),
   getNieobecnosciAdmin: apiAdminAct_(function (a) {

@@ -108,3 +108,8 @@ textarea.field { min-height: 80px; resize: vertical; }
 .pdf-bar .pdf-open { flex: 1; min-width: 0; border: none; background: var(--blue); color: #fff; border-radius: 10px; padding: 12px; font-size: .95rem; font-weight: 800; min-height: 48px; cursor: pointer; overflow-wrap: anywhere; }
 .pdf-bar .pdf-alt { border: 2px solid var(--blue); background: #fff; color: var(--blue); border-radius: 10px; padding: 0 14px; font-weight: 800; cursor: pointer; }
 .pdf-bar .pdf-close { border: none; background: var(--gray-light); color: #333; border-radius: 10px; min-width: 48px; font-size: 1.1rem; font-weight: 800; cursor: pointer; }
+details.nadg > summary { cursor: pointer; list-style: none; }
+details.nadg > summary::-webkit-details-marker { display: none; }
+details.nadg > summary .grow::before { content: '▸ '; color: var(--blue); }
+details.nadg[open] > summary .grow::before { content: '▾ '; }
+details.nadg > .row.sub { padding-left: 18px; }
