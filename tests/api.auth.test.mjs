@@ -152,7 +152,8 @@ test('doPost bad JSON -> BAD_REQUEST', () => {
 
 test('doPost dispatches', () => {
   const api = setup();
-  const body = JSON.stringify({ action: 'init', token: tok(api, 1) });
+  // doPost sprawdza token z prawdziwym zegarem — token wystawiony teraz, nie na stałą datę T
+  const body = JSON.stringify({ action: 'init', token: api.call('apiMakeToken_', 1, Date.now()) });
   const out = api.raw('doPost', { postData: { contents: body } });
   assert.equal(JSON.parse(out.getContent()).ok, true);
 });

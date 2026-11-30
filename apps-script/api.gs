@@ -458,6 +458,194 @@ function apiAdminUsunUrlop_(a) {
   });
 }
 
+// ---------- soboty odbierane dniem wolnym ----------
+// Wniosek „Odebranie dnia wolnego” wskazuje odbieraną sobotę w uwagach: „Za sobotę DD.MM.RRRR” (tak jak dotąd
+// pracownicy wpisywali ręcznie). Zatwierdzony odbiór zdejmuje tę sobotę z nadgodzin w raporcie dla księgowości.
+
+const API_TYP_ODBIOR_ = 'Odebranie dnia wolnego';
+const API_SOBOTA_RE_ = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i;
+
+function apiSobotaZUwag_(uwagi) {
+  const m = String(uwagi === undefined || uwagi === null ? '' : uwagi).match(API_SOBOTA_RE_);
+  return m ? m[3] + '-' + m[2] + '-' + m[1] : null;
+}
+
+const apiJestSobota_ = function (iso) { return !!iso && new Date(iso + 'T12:00:00Z').getUTCDay() === 6; };
+
+// Soboty wskazane we wnioskach o odbiór: { 'pracownikId|yyyy-MM-dd': true }. Odrzucone pomijamy zawsze,
+// oczekujące tylko gdy tylkoZatwierdzone; pominId — wniosek właśnie edytowany (jego sobota ma być do wyboru).
+function apiOdebraneSoboty_(tylkoZatwierdzone, pominId) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Urlopy');
+  const out = {};
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  sheet.getDataRange().getValues().slice(1).forEach(function (r) {
+    if (String(r[3]).trim() !== API_TYP_ODBIOR_) return;
+    const status = String(r[8] || '').trim() || 'Oczekuje';
+    if (status === 'Odrzucone' || (tylkoZatwierdzone && status !== 'Zatwierdzone')) return;
+    if (pominId && String(r[9]).trim() === String(pominId).trim()) return;
+    const iso = apiSobotaZUwag_(r[7]);
+    if (iso) out[String(r[1]).trim() + '|' + iso] = true;
+  });
+  return out;
+}
+
+// Przepracowane soboty pracownika (od początku poprzedniego roku), jeszcze nie wskazane w żadnym wniosku o odbiór.
+function apiSobotyDoOdbioru_(pracownikId, pominId) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Godziny');
+  const zajete = apiOdebraneSoboty_(false, pominId);
+  const pid = String(pracownikId).trim();
+  const od = (new Date().getFullYear() - 1) + '-01-01';
+  const lista = [];
+  if (sheet && sheet.getLastRow() > 1) {
+    sheet.getDataRange().getValues().slice(1).forEach(function (r) {
+      if (String(r[1]).trim() !== pid) return;
+      const iso = apiIsoDnia_(r[3]);
+      const h = parseFloat(r[6]) || 0;
+      if (!apiJestSobota_(iso) || iso < od || h <= 0 || zajete[pid + '|' + iso]) return;
+      lista.push({ data: iso, godziny: h });
+    });
+  }
+  lista.sort(function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : 0; });
+  return { lista: lista };
+}
+
+// ---------- raport dla księgowości (nadgodziny osobno Pn–Pt i sobota) ----------
+// Zastępuje w API generujRaportKsiegowosc z GS (stary panel dalej używa GS). Reguła nadgodzin jak w GS
+// (nadgodzinyDnia): sobota — wszystkie godziny, pozostałe dni — ponad normę dzienną.
+
+function apiDaneKsiegowosc_(rok, miesiac) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ym = rok + '-' + ('0' + parseInt(miesiac, 10)).slice(-2);
+  const norma = typeof NORMA_DZIENNA === 'number' ? NORMA_DZIENNA : 8;
+  const pracownicy = ss.getSheetByName('Pracownicy').getDataRange().getValues().slice(1)
+    .filter(function (r) { return r[0] && r[1]; })
+    .map(function (r) { return { id: String(r[0]).trim(), imie: String(r[1]), nazwisko: String(r[2] || ''), stanowisko: String(r[4] || '') }; });
+  const odebrane = apiOdebraneSoboty_(true, null);
+
+  const g = {}, pominiete = [];
+  const sheetG = ss.getSheetByName('Godziny');
+  if (sheetG && sheetG.getLastRow() > 1) {
+    sheetG.getDataRange().getValues().slice(1).forEach(function (r) {
+      const iso = apiIsoDnia_(r[3]);
+      if (!iso || iso.slice(0, 7) !== ym) return;
+      const id = String(r[1]).trim(), h = parseFloat(r[6]) || 0;
+      if (!g[id]) g[id] = { pnpt: 0, sob: 0 };
+      if (apiJestSobota_(iso)) {
+        if (odebrane[id + '|' + iso]) pominiete.push({ id: id, data: iso, godziny: h });
+        else g[id].sob += h;
+      } else {
+        g[id].pnpt += Math.max(0, h - norma);
+      }
+    });
+  }
+
+  const u = {};
+  const sheetU = ss.getSheetByName('Urlopy');
+  if (sheetU && sheetU.getLastRow() > 1) {
+    sheetU.getDataRange().getValues().slice(1).forEach(function (r) {
+      if ((String(r[8] || '').trim() || 'Oczekuje') !== 'Zatwierdzone') return;
+      const od = apiIsoDnia_(r[4]);
+      if (!od || od.slice(0, 7) !== ym) return;
+      const id = String(r[1]).trim();
+      (u[id] = u[id] || []).push({ typ: String(r[3]), od: od, do: apiIsoDnia_(r[5]) || od, dni: parseFloat(r[6]) || 0 });
+    });
+  }
+
+  const zaokr = function (x) { return Math.round(x * 100) / 100; };
+  const nazwa = function (p) { return (p.imie + ' ' + p.nazwisko).trim(); };
+  const byId = {};
+  pracownicy.forEach(function (p) { byId[p.id] = p; });
+  return {
+    nadgodziny: pracownicy.filter(function (p) { return g[p.id] && g[p.id].pnpt + g[p.id].sob > 0.001; })
+      .map(function (p) { return { pracownik: nazwa(p), stanowisko: p.stanowisko, pnpt: zaokr(g[p.id].pnpt), sobota: zaokr(g[p.id].sob) }; }),
+    odebrane: pominiete.map(function (x) { return { pracownik: byId[x.id] ? nazwa(byId[x.id]) : x.id, data: x.data, godziny: x.godziny }; }),
+    urlopy: pracownicy.filter(function (p) { return u[p.id]; })
+      .map(function (p) { return { pracownik: nazwa(p), stanowisko: p.stanowisko, wpisy: u[p.id] }; }),
+  };
+}
+
+function apiRaportKsiegowosc_(rok, miesiac) {
+  const d = apiDaneKsiegowosc_(rok, miesiac);
+  const A = DocumentApp.Attribute;
+  const MIES = ['', 'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
+  const okres = MIES[parseInt(miesiac, 10)] + ' ' + rok;
+  const pl = function (iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); };
+  const h = function (x) { return (Math.round(x * 10) / 10).toFixed(1) + 'h'; };
+
+  const doc = DocumentApp.create('Raport_Ksiegowosc_' + rok + '_' + miesiac);
+  const body = doc.getBody();
+  body.setMarginTop(40).setMarginBottom(40).setMarginLeft(50).setMarginRight(50);
+  body.appendParagraph('GROUP-ON-VET SP. Z O.O.').setAttributes({ [A.FONT_SIZE]: 11, [A.BOLD]: true, [A.FOREGROUND_COLOR]: '#1a56db' });
+  body.appendParagraph('Ludwinow 31b  |  42-320 Niegowa').setAttributes({ [A.FONT_SIZE]: 9, [A.FOREGROUND_COLOR]: '#6c757d' });
+  body.appendParagraph('─'.repeat(100)).setAttributes({ [A.FONT_SIZE]: 6, [A.FOREGROUND_COLOR]: '#1a56db' });
+  body.appendParagraph('RAPORT DLA KSIEGOWOSCI').setAlignment(DocumentApp.HorizontalAlignment.CENTER).setAttributes({ [A.FONT_SIZE]: 16, [A.BOLD]: true });
+  body.appendParagraph('Okres: ' + okres).setAlignment(DocumentApp.HorizontalAlignment.CENTER).setAttributes({ [A.FONT_SIZE]: 10, [A.FOREGROUND_COLOR]: '#6c757d' });
+  body.appendParagraph('');
+
+  // tabela: nagłówek kolorem sekcji, wiersze naprzemiennie, ostatni wiersz = suma
+  const tabela = function (wiersze, kolor, jasny, sumaKolor) {
+    const t = body.appendTable(wiersze);
+    t.setBorderColor('#dee2e6');
+    const n = wiersze[0].length;
+    for (let i = 0; i < wiersze.length; i++) {
+      for (let c = 0; c < n; c++) {
+        const at = { [A.FONT_SIZE]: 9 };
+        if (i === 0) { at[A.BOLD] = true; at[A.BACKGROUND_COLOR] = kolor; at[A.FOREGROUND_COLOR] = '#ffffff'; }
+        else if (i === wiersze.length - 1) { at[A.BOLD] = true; at[A.BACKGROUND_COLOR] = sumaKolor; }
+        else at[A.BACKGROUND_COLOR] = i % 2 === 0 ? jasny : '#ffffff';
+        t.getRow(i).getCell(c).setAttributes(at);
+      }
+    }
+  };
+
+  if (!d.nadgodziny.length && !d.urlopy.length) {
+    body.appendParagraph('Brak pracownikow z nadgodzinami lub urlopami w wybranym okresie.').setAttributes({ [A.FONT_SIZE]: 11, [A.FOREGROUND_COLOR]: '#6c757d' });
+  }
+  if (d.nadgodziny.length) {
+    body.appendParagraph('NADGODZINY').setAttributes({ [A.FONT_SIZE]: 12, [A.BOLD]: true, [A.FOREGROUND_COLOR]: '#e67e22' });
+    body.appendParagraph('');
+    const w = [['Lp.', 'Imie i nazwisko', 'Stanowisko', 'Pn-Pt', 'Sobota', 'Razem']];
+    let sp = 0, ss = 0;
+    d.nadgodziny.forEach(function (x, i) {
+      sp += x.pnpt; ss += x.sobota;
+      w.push([String(i + 1), x.pracownik, x.stanowisko, h(x.pnpt), h(x.sobota), h(x.pnpt + x.sobota)]);
+    });
+    w.push(['', 'SUMA', '', h(sp), h(ss), h(sp + ss)]);
+    tabela(w, '#e67e22', '#fff3e0', '#fde8cc');
+    body.appendParagraph('Pn-Pt: godziny ponad ' + (typeof NORMA_DZIENNA === 'number' ? NORMA_DZIENNA : 8) + 'h dziennie. Sobota: wszystkie przepracowane godziny.')
+      .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#6c757d' });
+    if (d.odebrane.length) {
+      body.appendParagraph('Nie wliczono sobot odebranych dniem wolnym: ' + d.odebrane.map(function (x) { return x.pracownik + ' ' + pl(x.data) + ' (' + h(x.godziny) + ')'; }).join(', ') + '.')
+        .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#6c757d' });
+    }
+    body.appendParagraph('');
+  }
+  if (d.urlopy.length) {
+    body.appendParagraph('URLOPY I NIEOBECNOSCI').setAttributes({ [A.FONT_SIZE]: 12, [A.BOLD]: true, [A.FOREGROUND_COLOR]: '#0f9d58' });
+    body.appendParagraph('');
+    const w = [['Lp.', 'Imie i nazwisko', 'Stanowisko', 'Typ nieobecnosci', 'Od', 'Do', 'Dni']];
+    let suma = 0;
+    d.urlopy.forEach(function (x, lp) {
+      x.wpisy.forEach(function (e, i) {
+        suma += e.dni;
+        w.push([i === 0 ? String(lp + 1) : '', i === 0 ? x.pracownik : '', i === 0 ? x.stanowisko : '', e.typ, pl(e.od), pl(e.do), e.dni + ' dni']);
+      });
+    });
+    w.push(['', 'SUMA', '', '', '', '', suma + ' dni']);
+    tabela(w, '#0f9d58', '#e6f4ea', '#c8e6c9');
+  }
+  body.appendParagraph('');
+  body.appendParagraph('─'.repeat(100)).setAttributes({ [A.FONT_SIZE]: 6, [A.FOREGROUND_COLOR]: '#1a56db' });
+  body.appendParagraph('Wygenerowano: ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm') + '  |  Group-On-Vet Sp. z o.o.')
+    .setAttributes({ [A.FONT_SIZE]: 8, [A.FOREGROUND_COLOR]: '#adb5bd' });
+  doc.saveAndClose();
+
+  const file = DriveApp.getFileById(doc.getId());
+  const blob = file.getAs('application/pdf').setName('Raport_Ksiegowosc_' + okres.replace(/ /g, '_') + '.pdf');
+  file.setTrashed(true);
+  return { ok: true, base64: Utilities.base64Encode(blob.getBytes()), nazwa: blob.getName() };
+}
+
 function apiWpisImieniaAdmina_(idWniosku, user) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Urlopy');
   if (!sheet) return;
@@ -495,6 +683,7 @@ const API_ACTIONS_ = {
     return w;
   }),
   getSaldoWyjsc: apiUserAct_(function (id, a) { return getSaldoWyjsc(id); }),
+  getSobotyDoOdbioru: apiUserAct_(function (id, a) { return apiSobotyDoOdbioru_(id, null); }),
   getUrlopySummary: apiUserAct_(function (id, a) { return getUrlopySummary(id); }),
   getBrakujaceDni: apiUserAct_(function (id, a) { return getBrakujaceDni(id); }),
   korygujGodziny: apiUserAct_(function (id, a) {
@@ -545,7 +734,8 @@ const API_ACTIONS_ = {
   pdfKartyEwidencji: apiAdminAct_(function (a) { return generujKartyEwidencji(a.rok, a.miesiac); }),
   pdfNadgodziny: apiAdminAct_(function (a) { return generujRaportNadgodzinDoWeryfikacji(a.rok, a.miesiac); }),
   pdfWnioskiMiesiaca: apiAdminAct_(function (a) { return generujPdfWnioskowMiesiaca(a.rok, a.miesiac, a.pracownikId); }),
-  pdfKsiegowosc: apiAdminAct_(function (a) { return generujRaportKsiegowosc(a.rok, a.miesiac); }),
+  pdfKsiegowosc: apiAdminAct_(function (a) { return apiRaportKsiegowosc_(a.rok, a.miesiac); }),
+  getSobotyDoOdbioruAdmin: apiAdminAct_(function (a) { return apiSobotyDoOdbioru_(a.pracownikId, a.pominId); }),
   pdfZestawienie: apiAdminAct_(function (a) { return generujZestawienieNadgodzinUrlopy(a.rok, a.miesiac); }),
   pdfKartaPracownika: apiAdminAct_(function (a) { return generujKartePracownika(a.pracownikId, a.rok, a.miesiac); }),
   getUrlopyZakres: apiAdminAct_(function (a) { return apiUrlopyZakres_(a.pracownikId, a.od, a.do); }),

@@ -204,3 +204,30 @@ export function saveForm({ ctx, prefill, action, title, submitLabel, color, cont
   controls, btn, msg);
   return form;
 }
+
+// „Odebranie dnia wolnego”: wybór odbieranej soboty. W uwagach wniosku zapisujemy „Za sobotę DD.MM.RRRR”
+// (API po tym rozpoznaje sobotę i po zatwierdzeniu nie liczy jej do nadgodzin w raporcie dla księgowości).
+export const TYP_ODBIOR = 'Odebranie dnia wolnego';
+const SOBOTA_RE = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})\s*(·\s*)?/i;
+export const sobotaZUwag = u => { const m = SOBOTA_RE.exec(String(u || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+export const uwagiBezSoboty = u => String(u || '').replace(SOBOTA_RE, '').trim();
+export const uwagiZSobota = (iso, u) => iso ? `Za sobotę ${fmtDate(iso)}` + (u ? ' · ' + u : '') : u;
+
+// Pole „Za którą sobotę”; load() -> Promise<[{data, godziny}]|null> (null = nie udało się wczytać).
+export function sobotaPicker(load, wybrana = '') {
+  const select = el('select', { class: 'field' }, el('option', { value: '' }, 'Wczytywanie…'));
+  const info = el('div', { class: 'sub' });
+  const opcja = (iso, h) => el('option', { value: iso, selected: iso === wybrana }, `${fmtDate(iso)}${h ? ` (${fmtH(h)})` : ''}`);
+  const node = el('div', null, field('Za którą sobotę', select), info);
+  load().then(lista => {
+    const ma = lista && lista.some(s => s.data === wybrana);
+    select.replaceChildren(el('option', { value: '' }, '— nie za sobotę —'),
+      wybrana && !ma ? opcja(wybrana) : null, ...(lista || []).map(s => opcja(s.data, s.godziny)));
+    if (wybrana) select.value = wybrana;
+    info.textContent = !lista ? 'Nie udało się wczytać sobót (brak połączenia?).'
+      : !lista.length && !wybrana ? 'Brak przepracowanych sobót do odebrania.' : '';
+    select.dispatchEvent(new Event('change'));
+  });
+  node.select = select;
+  return node;
+}

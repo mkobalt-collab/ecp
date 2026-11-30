@@ -53,6 +53,8 @@ function seed() {
     return { wiersz: state.nextRow++, pid: 'P001', data: iso(d), od, do: doo, przepracowane: +h.toFixed(2), nadgodziny: +Math.max(0, h - NAD).toFixed(2), projekt, uwagi };
   };
   if (t.getDate() > 2) state.godziny.push(mk(1, '08:00', '16:00'), mk(2, '08:00', '17:30', 'Inwentaryzacja'));
+  { const sob = new Date(y, m, 1); while (sob.getDay() !== 6) sob.setDate(sob.getDate() + 1);
+    state.godziny.push({ wiersz: state.nextRow++, pid: 'P001', data: iso(sob), od: '08:00', do: '13:00', przepracowane: 5, nadgodziny: 5, projekt: '', uwagi: 'sobota' }); }
   state.nieob.push({ wiersz: state.nextRow++, id: 'W-' + state.nextId++, pid: 'P001', pracownik: 'Anna Kowalska', typ: 'Urlop wypoczynkowy', dataOd: iso(new Date(y, m, 20)), dataDo: iso(new Date(y, m, 22)), dni: 3, uwagi: '', status: 'Oczekuje', zlozono: '01.01.' + y + ' 09:00' });
   state.wyj.push({ wiersz: state.nextRow++, pid: 'P001', pracownik: 'Anna Kowalska', rodzaj: 'Wyjście prywatne', data: iso(new Date(y, m, 1)), od: '10:00', do: '12:00', godziny: 2, uwagi: '', status: 'Zatwierdzone' });
   state.nieob.push({ wiersz: state.nextRow++, id: 'W-' + state.nextId++, pid: 'P001', pracownik: 'Anna Kowalska', typ: 'Urlop wypoczynkowy', dataOd: iso(new Date(y - 1, 11, 29)), dataDo: iso(new Date(y, 0, 2)), dni: 4, uwagi: 'Święta', status: 'Zatwierdzone', zlozono: '01.12.' + (y - 1) + ' 09:00' });
@@ -265,6 +267,8 @@ const ACTIONS = {
     return { ok: true, dni: n.dni };
   } },
   adminUsunUrlop: { role: 'admin', run: (a, args) => { const i = state.nieob.findIndex(x => x.id === args.idWniosku && x.pid === args.pracownikId); if (i < 0) return { ok: false, error: ZMIENIONY }; state.nieob.splice(i, 1); return { ok: true }; } },
+  getSobotyDoOdbioru: { role: 'user', run: (u) => sobotyDoOdbioru(u.id, null) },
+  getSobotyDoOdbioruAdmin: { role: 'admin', run: (a, args) => sobotyDoOdbioru(args.pracownikId, args.pominId) },
   getUrlopyZakres: { role: 'admin', run: (a, args) => {
     const u = byId(args.pracownikId);
     if (!u) return { ok: false, error: 'Nie znaleziono pracownika.' };
@@ -281,6 +285,14 @@ const ACTIONS = {
   pdfKartaPracownika: { role: 'admin', run: (a, args) => byId(args.pracownikId) ? { ok: true, base64: PDF_B64, nazwa: 'Karta_' + args.pracownikId + '.pdf' } : { ok: false, error: 'Nie znaleziono pracownika' } },
 };
 
+// jak api.gs apiSobotyDoOdbioru_: przepracowane soboty bez wskazanych w (nieodrzuconych) wnioskach o odbiór
+function sobotyDoOdbioru(pid, pominId) {
+  const zajete = new Set(state.nieob.filter(n => n.pid === pid && n.typ === 'Odebranie dnia wolnego' && n.status !== 'Odrzucone' && n.id !== pominId)
+    .map(n => { const m = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i.exec(n.uwagi || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; }));
+  const lista = state.godziny.filter(g => g.pid === pid && isSat(g.data) && g.przepracowane > 0 && !zajete.has(g.data))
+    .map(g => ({ data: g.data, godziny: g.przepracowane })).sort((a, b) => b.data.localeCompare(a.data));
+  return { lista };
+}
 const ZMIENIONY = 'Wpis zmienił się w arkuszu — odśwież historię i spróbuj ponownie.';
 const toIso = v => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(v || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(v || '').slice(0, 10); };
 const findRow = (arr, args) => arr.find(x => x.wiersz === +args.wiersz && x.pid === args.pracownikId && x.data === toIso(args.data));

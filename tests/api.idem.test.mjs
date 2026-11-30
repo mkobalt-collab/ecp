@@ -114,12 +114,12 @@ test('ustawStatusUrlopu forbidden for non-admin', () => {
   assert.equal(api.handle(req(api, 1, 'ustawStatusUrlopu', { idWniosku: 'W-2', status: 'x' })).code, 'FORBIDDEN');
 });
 
-const USER_ACTIONS = ['init', 'zapiszGodziny', 'zapiszUrlop', 'zapiszWyjscie', 'getMojeWpisy', 'getSaldoWyjsc',
+const USER_ACTIONS = ['init', 'zapiszGodziny', 'zapiszUrlop', 'zapiszWyjscie', 'getMojeWpisy', 'getSaldoWyjsc', 'getSobotyDoOdbioru',
   'getUrlopySummary', 'getBrakujaceDni', 'korygujGodziny', 'usunGodziny', 'usunNieobecnosc', 'usunWyjscie', 'mojaKarta'];
 const ADMIN_ACTIONS = ['getWnioskiOczekujace', 'ustawStatusUrlopu', 'pdfWniosku', 'getWyjsciaAdmin', 'zmienStatusWyjscia',
   'adminUsunWyjscie', 'getNieobecnosciAdmin', 'adminUsunNieobecnosc', 'getPracownicy', 'getHistoriaPracownika',
   'getRaportMiesieczny', 'pdfRaportMiesieczny', 'pdfKartyEwidencji', 'pdfNadgodziny', 'pdfWnioskiMiesiaca',
-  'pdfKsiegowosc', 'pdfZestawienie', 'pdfKartaPracownika', 'getUrlopyZakres', 'pdfUrlopyZakres', 'adminKorygujGodziny', 'adminUsunGodziny', 'adminEdytujWyjscie', 'adminWyjscieStatus', 'adminUsunWyjscieH', 'adminEdytujUrlop', 'adminUsunUrlop'];
+  'pdfKsiegowosc', 'pdfZestawienie', 'pdfKartaPracownika', 'getUrlopyZakres', 'pdfUrlopyZakres', 'adminKorygujGodziny', 'adminUsunGodziny', 'adminEdytujWyjscie', 'adminWyjscieStatus', 'adminUsunWyjscieH', 'adminEdytujUrlop', 'adminUsunUrlop', 'getSobotyDoOdbioruAdmin'];
 
 test('every spec action is registered with the right role', () => {
   const api = setup();
@@ -164,14 +164,13 @@ test('admin actions map to GS arguments', () => {
   run('getHistoriaPracownika', { pracownikId: 1, rok: 2026, miesiac: 10 });
   run('getRaportMiesieczny', { rok: 2026, miesiac: 10 }); run('pdfRaportMiesieczny', { rok: 2026, miesiac: 10 });
   run('pdfKartyEwidencji', { rok: 2026, miesiac: 10 }); run('pdfNadgodziny', { rok: 2026, miesiac: 10 });
-  run('pdfWnioskiMiesiaca', { rok: 2026, miesiac: 10, pracownikId: 1 }); run('pdfKsiegowosc', { rok: 2026, miesiac: 10 });
+  run('pdfWnioskiMiesiaca', { rok: 2026, miesiac: 10, pracownikId: 1 });
   run('pdfZestawienie', { rok: 2026, miesiac: 10 }); run('pdfKartaPracownika', { pracownikId: 1, rok: 2026, miesiac: 10 });
   assert.deepEqual(plain(rec.generujPdfZPanelu[0]), ['W-1']);
   assert.deepEqual(plain(rec.zmienStatusWyjscia[0]), [3, 'S']);
   assert.deepEqual(plain(rec.getHistoriaPracownika[0]), [1, 2026, 10]);
   assert.deepEqual(plain(rec.generujPdfWnioskowMiesiaca[0]), [2026, 10, 1]);
   assert.deepEqual(plain(rec.generujKartePracownika[0]), [1, 2026, 10]);
-  assert.deepEqual(plain(rec.generujRaportKsiegowosc[0]), [2026, 10]);
 });
 
 test('apiSetup is idempotent', () => {
