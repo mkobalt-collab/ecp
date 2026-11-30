@@ -198,25 +198,22 @@ function wyjscieForm(x, save, cancel, props, st = nowyStan()) {
   return el('div', { class: 'edit' }, rodzaj, od, doo, uw, zapiszBtn(ok, props), sbtn('Anuluj', cancel), bladZapisu(st));
 }
 
-// Nadgodziny wszystkich pracowników w oglądanym miesiącu (jak w raporcie dla księgowości): Pn–Pt, soboty,
-// odbiór (sobota dniem wolnym −8 h, odbiór w godzinach ÷ 1,5) i do wypłaty; rozwijana lista dni.
+// Nadgodziny wszystkich pracowników w oglądanym miesiącu do wypłaty (po odbiorach: sobota dniem wolnym −8 h,
+// odbiór w godzinach ÷ 1,5 — najpierw z sobót), jak w raporcie dla księgowości; rozwijana lista dni.
 function nadgodzinyMiesiaca(ctx, alive, getMonth) {
   return section(ctx, alive, { title: 'Nadgodziny w miesiącu', action: 'getNadgodzinyMiesiac', args: getMonth, render: d => {
-    const lista = d.nadgodziny || [];
-    if (!lista.length) return card(note('Brak nadgodzin w tym miesiącu.'));
+    // tylko to, co zostało do wypłaty (po odbiorach) — jak w raporcie dla księgowości
+    const lista = (d.nadgodziny || []).filter(x => x.doWyplaty > 0.001);
+    if (!lista.length) return card(note('Brak nadgodzin do wypłaty w tym miesiącu.'));
     const suma = k => lista.reduce((t, x) => t + (x[k] || 0), 0);
-    const sob = (d.odebrane || []);
     return card(
       lista.map(x => el('details', { class: 'nadg' },
         el('summary', { class: 'row' }, el('span', { class: 'grow' }, el('b', null, x.pracownik),
-          el('div', { class: 'sub' }, `Pn–Pt ${fmtH(x.pnpt)} · sob. ${fmtH(x.sobota)}` + (x.odebrane > 0.001 ? ` · odebrane −${fmtH(x.odebrane)}` : ''))),
+          el('div', { class: 'sub' }, `Pn–Pt ${fmtH(x.pnptDoWyplaty)} · sob. ${fmtH(x.sobotaDoWyplaty)}`)),
           el('b', null, fmtH(x.doWyplaty))),
-        (x.dni || []).map(n => el('div', { class: 'row sub' }, el('span', { class: 'grow' }, `${fmtDate(n.data)}${n.sobota ? ' · sobota' : ''} · przepracowane ${fmtH(n.godziny)}`), `+${fmtH(n.nadgodziny)}`)),
-        sob.filter(s => s.pracownik === x.pracownik).map(s => el('div', { class: 'row sub' },
-          el('span', { class: 'grow' }, `${fmtDate(s.data)} · sobota odebrana dniem wolnym`), `−${fmtH(s.odjeto)} z ${fmtH(s.godziny)}`)),
-        x.odbiorGodzin > 0.001 ? el('div', { class: 'row sub' }, el('span', { class: 'grow' }, `odbiór nadgodzin: ${fmtH(x.odbiorGodzin)} wolnego (÷ 1,5)`), `−${fmtH(x.odebrane)}`) : null)),
+        (x.dni || []).map(n => el('div', { class: 'row sub' }, el('span', { class: 'grow' }, `${fmtDate(n.data)}${n.sobota ? ' · sobota' : ''} · przepracowane ${fmtH(n.godziny)}`), `+${fmtH(n.nadgodziny)}`)))),
       el('div', { class: 'row', style: 'border:0' }, el('span', { class: 'grow' }, el('b', null, 'Razem do wypłaty'),
-        el('div', { class: 'sub' }, `Pn–Pt ${fmtH(suma('pnpt'))} · sob. ${fmtH(suma('sobota'))}` + (suma('odebrane') > 0.001 ? ` · odebrane −${fmtH(suma('odebrane'))}` : ''))),
+        el('div', { class: 'sub' }, `Pn–Pt ${fmtH(suma('pnptDoWyplaty'))} · sob. ${fmtH(suma('sobotaDoWyplaty'))}`)),
         el('b', null, fmtH(suma('doWyplaty')))));
   } });
 }

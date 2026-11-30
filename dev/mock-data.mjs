@@ -282,17 +282,19 @@ const ACTIONS = {
       .map(n => { const m = /Za sobot[ęe]\s+(\d{2})\.(\d{2})\.(\d{4})/i.exec(n.uwagi || ''); return m ? `${n.pid}|${m[3]}-${m[2]}-${m[1]}` : null; }));
     const odebrane = [], out = [];
     Object.values(USERS).forEach(u => {
-      let pnpt = 0, sobota = 0; const dni = [];
+      let pnpt = 0, sobota = 0, dzien = 0; const dni = [];
       state.godziny.filter(g => g.pid === u.id && inMonth(g.data, args.rok, args.miesiac)).forEach(g => {
-        const sob = isSat(g.data); let n = sob ? g.przepracowane : Math.max(0, g.przepracowane - NAD);
-        if (sob && odebraneSob.has(`${u.id}|${g.data}`)) { const odj = Math.min(g.przepracowane, NAD); odebrane.push({ pracownik: `${u.imie} ${u.nazwisko}`, data: g.data, godziny: g.przepracowane, odjeto: odj }); n -= odj; }
+        const sob = isSat(g.data), n = sob ? g.przepracowane : Math.max(0, g.przepracowane - NAD);
+        if (sob && odebraneSob.has(`${u.id}|${g.data}`)) { const odj = Math.min(g.przepracowane, NAD); odebrane.push({ pracownik: `${u.imie} ${u.nazwisko}`, data: g.data, godziny: g.przepracowane, odjeto: odj }); dzien += odj; }
         if (sob) sobota += n; else pnpt += n;
         if (n > 0.001) dni.push({ data: g.data, godziny: g.przepracowane, nadgodziny: n, sobota: sob });
       });
       const wolne = state.wyj.filter(w => w.pid === u.id && w.rodzaj === 'Odbiór nadgodzin' && w.status === 'Zatwierdzone' && inMonth(w.data, args.rok, args.miesiac)).reduce((t, w) => t + w.godziny, 0);
       if (pnpt + sobota < 0.001 && !wolne) return;
-      const odeb = Math.min(pnpt + sobota, wolne / 1.5);
-      out.push({ id: u.id, pracownik: `${u.imie} ${u.nazwisko}`, stanowisko: u.stanowisko, pnpt, sobota, odbiorGodzin: wolne, odebrane: +odeb.toFixed(2), doWyplaty: +(pnpt + sobota - odeb).toFixed(2), dni });
+      const netto = pnpt + sobota - dzien, godz = Math.min(netto, wolne / 1.5);
+      out.push({ id: u.id, pracownik: `${u.imie} ${u.nazwisko}`, stanowisko: u.stanowisko, pnpt, sobota, odebraneDzien: dzien, odbiorGodzin: wolne, odebraneGodz: +godz.toFixed(2),
+        odebrane: +(dzien + godz).toFixed(2), netto: +netto.toFixed(2), doWyplaty: +(netto - godz).toFixed(2),
+        pnptDoWyplaty: +(pnpt - (godz - Math.min(Math.max(0, sobota - dzien), godz))).toFixed(2), sobotaDoWyplaty: +(Math.max(0, sobota - dzien) - Math.min(Math.max(0, sobota - dzien), godz)).toFixed(2), dni });
     });
     return { nadgodziny: out, odebrane, urlopy: [] };
   } },
@@ -348,7 +350,7 @@ function sobotyDoOdbioru(pid, pominId) {
 function pulaOdbioru(pid, data, pominWiersz) {
   const rok = +data.slice(0, 4), miesiac = +data.slice(5, 7);
   const n = ACTIONS.getNadgodzinyMiesiac.run(null, { rok, miesiac }).nadgodziny.find(x => x.id === pid);
-  const razem = n ? n.pnpt + n.sobota : 0;
+  const razem = n ? n.netto : 0;
   const odb = state.wyj.filter(w => w.pid === pid && w.rodzaj === 'Odbiór nadgodzin' && w.wiersz !== +pominWiersz && inMonth(w.data, rok, miesiac));
   const zatw = odb.filter(w => w.status === 'Zatwierdzone').reduce((t, w) => t + w.godziny, 0), oczek = odb.filter(w => w.status === 'Oczekuje').reduce((t, w) => t + w.godziny, 0);
   const r2 = x => Math.round(x * 100) / 100, dost = Math.max(0, razem - (zatw + oczek) / 1.5);

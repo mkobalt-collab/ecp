@@ -62,10 +62,11 @@ test('dane dla księgowości: Pn–Pt i sobota osobno, odebrana sobota nie wlicz
   const api = setup();
   const k = api.call('apiDaneKsiegowosc_', 2026, 11);
   const n = k.nadgodziny[0];
-  assert.deepEqual([n.pracownik, n.pnpt, n.sobota, n.odebrane, n.doWyplaty], ['Jan Kowalski', 1.5, 9, 0, 10.5]);
-  assert.deepEqual(n.dni.map(x => [x.data, x.nadgodziny]), [['2026-11-14', 5], ['2026-11-21', 4], ['2026-11-02', 1.5]]);
+  // sobota 07.11 (6 h) odebrana dniem wolnym: w kolumnie Sobota brutto, w Odebrane 6 h
+  assert.deepEqual([n.pracownik, n.pnpt, n.sobota, n.odebrane, n.doWyplaty], ['Jan Kowalski', 1.5, 15, 6, 10.5]);
+  assert.deepEqual(n.dni.map(x => [x.data, x.nadgodziny]), [['2026-11-07', 6], ['2026-11-14', 5], ['2026-11-21', 4], ['2026-11-02', 1.5]]);
   assert.deepEqual(k.odebrane, [{ pracownik: 'Jan Kowalski', data: '2026-11-07', godziny: 6, odjeto: 6 }]);
-  assert.deepEqual(k.urlopy.map(u => u.wpisy.map(w => w.typ)), [['Odebranie dnia wolnego', 'Urlop wypoczynkowy']]);
+  assert.deepEqual(k.urlopy.map(u => u.wpisy.map(w => w.typ)), [['Urlop wypoczynkowy', 'Odebranie dnia wolnego']]);
 });
 
 // --- sobota 9 h odebrana: odejmujemy normę 8 h, 1 h zostaje; odbiór nadgodzin w godzinach (÷1,5) ---
@@ -96,13 +97,16 @@ function setup2(extraWyj = []) {
 test('sobota 9 h odebrana dniem wolnym: 1 h zostaje; odbiór 3 h wolnego = 2 h nadgodzin', () => {
   const api = setup2();
   const n = api.call('apiDaneKsiegowosc_', 2026, 11).nadgodziny[0];
-  assert.deepEqual([n.pnpt, n.sobota, n.odbiorGodzin, n.odebrane, n.doWyplaty], [2, 1, 3, 2, 1]);
+  // Sobota brutto 9 h; Odebrane = 8 h (dzień wolny) + 2 h (3 h wolnego ÷ 1,5)
+  assert.deepEqual([n.pnpt, n.sobota, n.odebraneDzien, n.odbiorGodzin, n.odebraneGodz, n.odebrane, n.doWyplaty], [2, 9, 8, 3, 2, 10, 1]);
+  // do wypłaty: odbiór 2 h schodzi najpierw z reszty soboty (1 h), potem 1 h z Pn–Pt
+  assert.deepEqual([n.pnptDoWyplaty, n.sobotaDoWyplaty], [1, 0]);
 });
 
 test('odbiór nie zjada więcej niż nadgodziny miesiąca', () => {
   const api = setup2([[0, 1, 'Jan', 'Odbiór nadgodzin', d(2026, 11, 27), '08:00', '16:00', 8, '', 'Zatwierdzone']]);
   const n = api.call('apiDaneKsiegowosc_', 2026, 11).nadgodziny[0];
-  assert.deepEqual([n.odbiorGodzin, n.odebrane, n.doWyplaty], [11, 3, 0]);
+  assert.deepEqual([n.odbiorGodzin, n.odebraneGodz, n.odebrane, n.doWyplaty], [11, 3, 11, 0]);
 });
 
 test('saldo wyjść bez odbioru nadgodzin (pracownik i admin)', () => {
@@ -144,4 +148,22 @@ test('admin wpisuje odbiór za pracownika — od razu zatwierdzony, w granicach 
   const row = api.sheets['Wyjścia']._rows.at(-1);
   assert.deepEqual([row[3], row[7], row[8], row[9]], ['Odbiór nadgodzin', 0.5, 'reszta z soboty', 'Zatwierdzone']);
   assert.equal(api.handle({ action: 'adminDodajOdbior', token: tok(api, 1), args: { pracownikId: '1', data: '2026-11-30', godzOd: '13:00', godzDo: '13:30' } }).code, 'FORBIDDEN');
+});
+
+test('urlopy w raporcie: wnioski nachodzące na miesiąc, dni robocze tylko z tego miesiąca', () => {
+  const api = loadApi({
+    now: T,
+    sheets: {
+      Pracownicy: [HEADER, [1, 'Jan', 'Kowalski', '', 'DH', '1111', 26, 0, '']],
+      Godziny: [['h']],
+      Urlopy: [['ts', 'ID', 'P', 'Typ', 'Od', 'Do', 'Dni', 'Uwagi', 'Status', 'ID wniosku', 'Kto', 'Kiedy'],
+        U(1, 'Chorobowe (L4)', d(2026, 11, 17), d(2026, 12, 3), 13, 'Zatwierdzone', '', 'b1'),
+        U(1, 'Urlop wypoczynkowy', d(2026, 10, 28), d(2026, 11, 4), 6, 'Zatwierdzone', '', 'b2'),
+        U(1, 'Urlop wypoczynkowy', d(2026, 11, 9), d(2026, 11, 10), 2, 'Zatwierdzone', '', 'b3')],
+    },
+    gsFns: { getSwieta: () => ['2026-11-11'] },
+  });
+  const w = api.call('apiDaneKsiegowosc_', 2026, 11).urlopy[0].wpisy.map(x => [x.od, x.dni, x.dniWMiesiacu]);
+  // 28.10–04.11: w listopadzie 2–4.11 = 3 dni; 17.11–03.12: 17–30.11 = 10 dni
+  assert.deepEqual(w, [['2026-10-28', 6, 3], ['2026-11-09', 2, 2], ['2026-11-17', 13, 10]]);
 });
